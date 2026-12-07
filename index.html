@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CS5 — Browser Tactical Shooter</title>
+<style>
+  :root { --ct: #5b8cff; --t: #f0a93b; --bg: #11151c; --panel: rgba(18, 22, 30, 0.92); --line: #2a3242; --text: #e8ecf2; --muted: #8b95a7; --accent: #ffcc33; --danger: #e05252; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; user-select: none; }
+  .hidden { display: none !important; }
+  .ct { color: var(--ct); } .t { color: var(--t); } .ffa { color: #7be0a0; }
+  .muted { color: var(--muted); }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: #232b3a; color: var(--text); padding: 10px 18px; border-radius: 6px; transition: background .15s; }
+  button:hover:not(:disabled) { background: #2f3a4f; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); color: #1a1a1a; border-color: var(--accent); font-weight: 700; }
+  button.primary:hover:not(:disabled) { background: #ffd95e; }
+  button.small { padding: 4px 10px; font-size: 13px; }
+  button.danger { background: #4a2020; border-color: #6a2a2a; }
+  input, select { font: inherit; background: #0c1017; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; width: 100%; user-select: text; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
+  label.check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 14px; cursor: pointer; }
+  label.check input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+
+  /* ---------- menu screens ---------- */
+  .screen { position: fixed; inset: 0; }
+  .menu-screen { display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at top, #263247 0%, #0d1117 70%); }
+  .card { width: min(440px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 28px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  .card h1 { margin: 0 0 4px; font-size: 40px; letter-spacing: 2px; }
+  .card h1 span { color: var(--accent); }
+  .card h2 { margin: 0 0 8px; }
+  .row { display: flex; gap: 10px; margin-top: 18px; }
+  .row > * { flex: 1; }
+  .error { background: #3a1c1c; border: 1px solid #6a2a2a; color: #ffb3b3; padding: 10px 12px; border-radius: 6px; margin-top: 16px; font-size: 14px; }
+  .error:empty { display: none; }
+  .controls { font-size: 12px; color: var(--muted); margin-top: 18px; line-height: 1.6; }
+  .spinner { width: 36px; height: 36px; border: 4px solid #333; border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; margin: 10px auto 18px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---------- lobby ---------- */
+  #lobby .lobby-wrap { width: min(980px, 95vw); display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; }
+  #lobby .card { width: auto; }
+  @media (max-width: 820px) {
+    #lobby { overflow-y: auto; align-items: flex-start; padding: 16px 0; }
+    #lobby .lobby-wrap { grid-template-columns: 1fr; }
+    #lobby-chatlog { height: 160px; }
+    .code-big { font-size: 40px; }
+  }
+  .code-big { font-size: 56px; font-weight: 800; letter-spacing: 10px; color: var(--accent); font-family: ui-monospace, Consolas, monospace; }
+  .lp-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+  .lp-name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lp-team { width: 52px; font-weight: 700; }
+  .lp-ready { width: 80px; font-size: 12px; font-weight: 700; }
+  .lp-ready.yes { color: #6fdc8c; } .lp-ready.no { color: var(--muted); }
+  .lp-ping { width: 60px; font-size: 12px; color: var(--muted); text-align: right; }
+  #lobby-chatlog { height: 300px; overflow-y: auto; background: #0c1017; border: 1px solid var(--line); border-radius: 6px; padding: 8px; font-size: 14px; user-select: text; }
+  .chat-row { margin: 2px 0; word-wrap: break-word; }
+  .chat-row.system { color: var(--muted); font-style: italic; }
+  .chat-name { font-weight: 700; }
+
+  /* ---------- game + HUD ---------- */
+  #canvas-wrap canvas { display: block; }
+  #hud { position: fixed; inset: 0; pointer-events: none; font-weight: 700; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+  #topbar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; background: rgba(0,0,0,.45); padding: 6px 18px; border-radius: 8px; }
+  #topbar .ct, #topbar .t { font-size: 26px; min-width: 30px; text-align: center; }
+  #timer { font-size: 26px; font-family: ui-monospace, Consolas, monospace; min-width: 72px; text-align: center; }
+  #timer.freeze { color: var(--accent); }
+  #round-label { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); font-size: 12px; color: #ccc; white-space: nowrap; margin-top: 4px; }
+  #killfeed { position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+  .kf-row { background: rgba(0,0,0,.55); padding: 4px 10px; border-radius: 4px; display: flex; gap: 8px; align-items: center; font-size: 14px; }
+  .kf-weapon { font-size: 11px; color: #ddd; border: 1px solid #777; border-radius: 3px; padding: 1px 5px; }
+  .kf-hs { color: #ff5050; display: inline-flex; }
+  #crosshair { --gap: 6px; position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+  #crosshair i { position: absolute; background: #5dff7a; box-shadow: 0 0 2px #000; }
+  #crosshair .ch-t, #crosshair .ch-b { width: 2px; height: 8px; left: -1px; }
+  #crosshair .ch-l, #crosshair .ch-r { width: 8px; height: 2px; top: -1px; }
+  #crosshair .ch-t { bottom: var(--gap); } #crosshair .ch-b { top: var(--gap); }
+  #crosshair .ch-l { right: var(--gap); } #crosshair .ch-r { left: var(--gap); }
+  #hitmarker { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px; opacity: 0; }
+  #hitmarker::before, #hitmarker::after { content: ''; position: absolute; left: 12px; top: 0; width: 2px; height: 26px; background: #fff; transform: rotate(45deg); box-shadow: 0 0 2px #000; }
+  #hitmarker::after { transform: rotate(-45deg); }
+  #hitmarker.show { opacity: 1; }
+  #hitmarker.strong::before, #hitmarker.strong::after { background: #ff3030; }
+  #dmgdir { position: absolute; left: 50%; top: 50%; }
+  .dmg-arrow { position: absolute; left: -60px; top: -170px; width: 120px; height: 170px; transform-origin: 60px 170px; animation: fade 1s forwards; }
+  .dmg-arrow::before { content: ''; position: absolute; left: 30px; top: 0; border-left: 30px solid transparent; border-right: 30px solid transparent; border-bottom: 22px solid rgba(255,40,40,.85); }
+  @keyframes fade { from { opacity: 1; } to { opacity: 0; } }
+  #flash { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 40%, rgba(255,0,0,.55) 100%); opacity: 0; }
+  #flash.on { animation: fade .45s forwards; }
+  #scope { position: absolute; inset: 0; background: radial-gradient(circle at center, transparent 0, transparent 34vh, #000 34.3vh); }
+  #scope::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: #000; }
+  #scope::after { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: #000; }
+  #center-msg, #sub-msg { position: absolute; left: 50%; transform: translateX(-50%); text-align: center; opacity: 0; transition: opacity .3s; white-space: nowrap; }
+  #center-msg { top: 24%; font-size: 34px; }
+  #sub-msg { top: calc(24% + 48px); font-size: 17px; color: #ddd; }
+  #center-msg.show, #sub-msg.show { opacity: 1; }
+  #bottom-left { position: absolute; left: 20px; bottom: 18px; display: flex; gap: 20px; }
+  .stat { background: rgba(0,0,0,.45); padding: 6px 14px; border-radius: 6px; font-size: 30px; }
+  .stat .lbl { font-size: 12px; color: #bbb; margin-right: 8px; vertical-align: middle; }
+  .stat.low { color: #ff5050; }
+  #money { position: absolute; left: 20px; bottom: 80px; font-size: 22px; color: #7ddf64; background: rgba(0,0,0,.45); padding: 4px 12px; border-radius: 6px; }
+  #bottom-right { position: absolute; right: 20px; bottom: 18px; text-align: right; }
+  #weapon-name { font-size: 15px; color: #ddd; }
+  #ammo { font-size: 34px; background: rgba(0,0,0,.45); padding: 4px 14px; border-radius: 6px; display: inline-block; margin-top: 4px; }
+  #ammo.low { color: #ff5050; }
+  #ammo:empty { display: none; }
+  #slots { margin-top: 8px; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+  .slot { font-size: 12px; color: #aaa; background: rgba(0,0,0,.35); padding: 2px 8px; border-radius: 3px; }
+  .slot.active { color: #fff; background: rgba(255,204,51,.35); }
+  #buy-hint { position: absolute; left: 20px; bottom: 118px; font-size: 14px; color: var(--accent); }
+  #spectate { position: absolute; bottom: 120px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.6); padding: 8px 18px; border-radius: 6px; }
+  #netinfo { position: absolute; top: 8px; left: 10px; font-size: 12px; color: #ccc; }
+  #chatlog { position: absolute; left: 20px; bottom: 160px; width: 380px; max-height: 200px; overflow: hidden; font-size: 14px; display: flex; flex-direction: column; justify-content: flex-end; }
+  #chatlog .chat-row.fade { animation: chatfade 10s forwards; }
+  @keyframes chatfade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+  #chat-input { position: absolute; left: 20px; bottom: 128px; width: 380px; pointer-events: auto; background: rgba(0,0,0,.7); }
+  .panel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px 24px; pointer-events: auto; text-shadow: none; }
+  #buymenu { width: 420px; }
+  #buymenu h3 { margin: 0 0 12px; display: flex; justify-content: space-between; }
+  .buy-item { display: flex; width: 100%; margin: 6px 0; align-items: center; gap: 12px; text-align: left; }
+  .buy-item .key { background: #000; color: var(--accent); width: 24px; text-align: center; border-radius: 4px; }
+  .buy-item .nm { flex: 1; } .buy-item .pr { color: #7ddf64; }
+  .buy-item.poor { opacity: .45; }
+  #scoreboard { width: min(640px, 94vw); }
+  #scoreboard h3 { margin: 8px 0 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding: 4px 6px; }
+  td { padding: 5px 6px; border-bottom: 1px solid #1d2330; }
+  tr.me td { background: rgba(255,204,51,.12); }
+  tr.dead td { opacity: .5; }
+  .overlay { position: absolute; inset: 0; background: rgba(5,8,12,.72); display: flex; align-items: center; justify-content: center; pointer-events: auto; text-shadow: none; }
+  .overlay .card { text-align: center; }
+  #summary .card { width: min(560px, 94vw); }
+</style>
+<!-- PeerJS (WebRTC wrapper) from CDN; exposes window.Peer -->
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<!-- Three.js as an ES module from CDN -->
+<script type="importmap">
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+
+<!-- music on/off (visible on menu screens) -->
+<button id="btn-music" class="small" style="position:fixed;top:12px;right:12px;z-index:10">🔊 Music</button>
+
+<!-- ============ MAIN MENU ============ -->
+<div id="menu" class="screen menu-screen">
+  <div class="card">
+    <h1>CS<span>5</span></h1>
+    <div class="muted">Browser tactical shooter · up to 5 players · peer-to-peer</div>
+    <label for="nickname">Nickname</label>
+    <input id="nickname" maxlength="16" placeholder="Your name" autocomplete="off">
+    <div class="row">
+      <button id="btn-create" class="primary">Create Room</button>
+      <button id="btn-join">Join Room</button>
+    </div>
+    <div class="row">
+      <button id="btn-practice">Practice vs Bots (offline)</button>
+    </div>
+    <div id="menu-error" class="error hidden"></div>
+    <div class="controls">
+      WASD move · Mouse look · Space jump · Shift walk · Ctrl/C crouch · LMB shoot · RMB aim/scope ·
+      R reload · 1-4 weapons · G drop · B buy · Tab scores · Enter chat · Esc menu
+    </div>
+  </div>
+</div>
+
+<!-- ============ CREATE ROOM ============ -->
+<div id="create" class="screen menu-screen hidden">
+  <div class="card">
+    <h2>Create Room</h2>
+    <label for="mode">Mode</label>
+    <select id="mode">
+      <option value="teams">Teams — CT vs T rounds</option>
+      <option value="ffa">Free-for-all deathmatch</option>
+    </select>
+    <label for="rounds">Rounds to win (teams mode)</label>
+    <input id="rounds" type="number" min="1" max="30" value="7">
+    <label class="check"><input id="free-weapons" type="checkbox" checked> Free weapons (no money needed, buy any time)</label>
+    <label for="room-password">Password (optional)</label>
+    <input id="room-password" type="text" maxlength="32" placeholder="Leave empty for a public room" autocomplete="off">
+    <div class="row">
+      <button class="btn-back">Back</button>
+      <button id="btn-create-go" class="primary">Create</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ PRACTICE VS BOTS ============ -->
+<div id="practice" class="screen menu-screen hidden">
+  <div class="card">
+    <h2>Practice vs Bots</h2>
+    <div class="muted">Free offline mode — no room code, no internet players.</div>
+    <label for="practice-mode">Mode</label>
+    <select id="practice-mode">
+      <option value="ffa">Free-for-all deathmatch</option>
+      <option value="teams">Teams — you + bots vs bots</option>
+    </select>
+    <label for="practice-bots">Number of bots</label>
+    <select id="practice-bots">
+      <option value="1">1 bot</option>
+      <option value="2">2 bots</option>
+      <option value="3" selected>3 bots</option>
+      <option value="4">4 bots</option>
+    </select>
+    <label for="practice-diff">Bot difficulty</label>
+    <select id="practice-diff">
+      <option value="easy">Easy</option>
+      <option value="normal" selected>Normal</option>
+      <option value="hard">Hard</option>
+    </select>
+    <label for="practice-rounds">Rounds to win (teams mode)</label>
+    <input id="practice-rounds" type="number" min="1" max="30" value="5">
+    <label class="check"><input id="practice-free" type="checkbox" checked> Free weapons (no money needed, buy any time)</label>
+    <div class="row">
+      <button class="btn-back">Back</button>
+      <button id="btn-practice-go" class="primary">Start practice</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ JOIN ROOM ============ -->
+<div id="join" class="screen menu-screen hidden">
+  <div class="card">
+    <h2>Join Room</h2>
+    <label for="join-code">Room code</label>
+    <input id="join-code" maxlength="5" placeholder="ABCDE" autocomplete="off" style="font-size:28px;letter-spacing:8px;text-transform:uppercase">
+    <label for="join-password">Password (if the room has one)</label>
+    <input id="join-password" type="text" maxlength="32" autocomplete="off">
+    <div class="row">
+      <button class="btn-back">Back</button>
+      <button id="btn-join-go" class="primary">Join</button>
+    </div>
+    <div id="join-error" class="error"></div>
+  </div>
+</div>
+
+<!-- ============ CONNECTING ============ -->
+<div id="connecting" class="screen menu-screen hidden">
+  <div class="card" style="text-align:center">
+    <div class="spinner"></div>
+    <div id="connecting-text">Connecting…</div>
+  </div>
+</div>
+
+<!-- ============ LOBBY ============ -->
+<div id="lobby" class="screen menu-screen hidden">
+  <div class="lobby-wrap">
+    <div class="card">
+      <div class="muted">Room code</div>
+      <div class="code-big" id="lobby-code">-----</div>
+      <button id="btn-copy" class="small">Copy invite link</button>
+      <div id="lobby-mode" class="muted" style="margin-top:10px"></div>
+      <h3 style="margin:18px 0 4px">Players <span id="lobby-count" class="muted"></span></h3>
+      <div id="lobby-players"></div>
+      <div id="bot-controls" class="row hidden">
+        <select id="bot-diff" style="flex:1">
+          <option value="easy">Easy bot</option>
+          <option value="normal" selected>Normal bot</option>
+          <option value="hard">Hard bot</option>
+        </select>
+        <button id="btn-addbot">+ Add bot</button>
+      </div>
+      <div id="team-buttons" class="row">
+        <button data-team="CT" class="ct">Counter-Terrorists</button>
+        <button data-team="T" class="t">Terrorists</button>
+        <button data-team="auto">Auto</button>
+      </div>
+      <div class="row">
+        <button id="btn-leave" class="danger">Leave</button>
+        <button id="btn-ready">Ready</button>
+        <button id="btn-start" class="primary hidden">Start</button>
+      </div>
+      <div id="lobby-hint" class="muted" style="margin-top:10px;font-size:13px"></div>
+      <div id="lobby-ingame" class="muted hidden" style="margin-top:6px;font-size:13px">A match is in progress.</div>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">Chat</h3>
+      <div id="lobby-chatlog"></div>
+      <div class="row" style="margin-top:10px">
+        <input id="lobby-chat-input" maxlength="120" placeholder="Say something…" autocomplete="off" style="flex:3">
+        <button id="lobby-chat-send">Send</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ MATCH START COUNTDOWN ============ -->
+<div id="start-countdown" class="hidden" style="position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:20;display:flex;flex-direction:column;align-items:center;pointer-events:none;text-shadow:0 2px 6px rgba(0,0,0,.9);background:rgba(5,8,12,.45);padding:10px 34px;border-radius:12px">
+  <div style="font-size:20px;font-weight:700;letter-spacing:2px">MATCH STARTING IN</div>
+  <div id="start-countdown-num" style="font-size:72px;font-weight:800;color:var(--accent);line-height:1.05">20</div>
+  <div style="font-size:13px;color:#ddd">Take a look at the map</div>
+</div>
+
+<!-- ============ GAME ============ -->
+<div id="game" class="screen hidden">
+  <div id="canvas-wrap"></div>
+  <div id="hud">
+    <div id="netinfo"></div>
+    <div id="topbar">
+      <span id="score-ct" class="ct">0</span>
+      <div id="timer">0:00</div>
+      <span id="score-t" class="t">0</span>
+      <div id="round-label"></div>
+    </div>
+    <div id="killfeed"></div>
+    <div id="scope" class="hidden"></div>
+    <div id="crosshair"><i class="ch-t"></i><i class="ch-b"></i><i class="ch-l"></i><i class="ch-r"></i></div>
+    <div id="hitmarker"></div>
+    <div id="dmgdir"></div>
+    <div id="flash"></div>
+    <div id="center-msg"></div>
+    <div id="sub-msg"></div>
+    <div id="spectate" class="hidden"></div>
+    <div id="chatlog"></div>
+    <input id="chat-input" class="hidden" maxlength="120" placeholder="Chat — Enter to send, Esc to cancel" autocomplete="off">
+    <div id="buy-hint"></div>
+    <div id="money">$800</div>
+    <div id="bottom-left">
+      <div class="stat"><span class="lbl">HP</span><span id="hp">100</span></div>
+      <div class="stat"><span class="lbl">ARMOR</span><span id="armor">0</span></div>
+    </div>
+    <div id="bottom-right">
+      <div id="weapon-name"></div>
+      <div id="ammo"></div>
+      <div id="slots"></div>
+    </div>
+
+    <div id="buymenu" class="panel hidden">
+      <h3><span>Buy menu</span><span id="buy-money" style="color:#7ddf64"></span></h3>
+      <div id="buy-list"></div>
+      <div class="muted" style="font-size:12px;margin-top:8px">Press 1-5 to buy · B or Esc to close</div>
+    </div>
+    <div id="scoreboard" class="panel hidden"></div>
+
+    <div id="pause" class="overlay hidden">
+      <div class="card">
+        <h2 id="pause-title">Click to play</h2>
+        <p class="muted">Mouse is captured while playing. Press Esc to release it.</p>
+        <div class="row">
+          <button id="btn-quit" class="danger">Leave game</button>
+          <button id="btn-resume" class="primary">Resume</button>
+        </div>
+      </div>
+    </div>
+    <div id="summary" class="overlay hidden">
+      <div class="card" id="summary-inner"></div>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
