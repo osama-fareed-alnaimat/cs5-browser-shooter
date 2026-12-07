@@ -1,34 +1,48 @@
 // =====================================================================
-// audio.js — sounds via the Web Audio API. Gunshots use recorded samples
-// from sounds/ (chosen and pitched per weapon); everything else, and the
-// gunshot fallback if a file can't load, is synthesized. Menu music is a
-// looping recording (sounds/menu.m4a); sounds/start.m4a plays when you enter a room.
+// audio.js — sounds via the Web Audio API.
+//  * Gunshots are designed in code like professional game audio: layered
+//    crack + blast + boom + mechanical click, through a compressor and a
+//    reverb (see GUN_SOUNDS / playGunshot).
+//  * Other effects are synthesized; menu music (sounds/menu.m4a) and the
+//    room/start sound (sounds/start.m4a) are recordings.
 // =====================================================================
 let ctx = null, master = null, noiseBuf = null;
 
-/** Recorded sound files. */
 /** The start sound is cut to this length (with a fade-out), matching the start countdown. */
 const START_SOUND_SECONDS = 22;
 
-/** Each sound can list several files: the first one the browser can decode is used
- *  (shot.ogg is the gunshot; shot.m4a is a backup for browsers without Ogg support). */
-const SAMPLE_URLS = { shot: ['sounds/shot.ogg', 'sounds/shot.m4a'], start: ['sounds/start.m4a'] };
+/** Recorded sound files (each can list fallbacks; the first one that decodes is used). */
+const SAMPLE_URLS = { start: ['sounds/start.m4a'] };
 const samples = {};      // name → AudioBuffer
 const sampleLoads = {};  // name → Promise<AudioBuffer|null>
 let samplesLoading = false;
-/** Gunshot playback volume (1 = the recording's original loudness). Lower = quieter. */
-const SHOT_VOLUME = 0.35;
-/** Sounds played exactly as recorded: not trimmed, pitched or shortened. */
-const UNEDITED = new Set(['shot']);
-/** Weapons that use the recorded gunshot (the knife keeps its synthesized swoosh). */
-const GUNS = new Set(['pistol', 'smg', 'rifle', 'sniper']);
 
-/** Decodes a recording; unless it's in UNEDITED, trims the silence at its start. */
-async function loadSample(url, name) {
+// ---------------------------------------------------------------- gunshot design
+/** Overall gunshot loudness (lower = quieter). */
+const SHOT_VOLUME = 0.24;
+/**
+ * Layer recipe per weapon (times in seconds, frequencies in Hz, levels 0-1+):
+ *  crack: short bright snap          → [level, duration, high-pass freq]
+ *  blast: gritty noise burst sweeping down in pitch → [level, duration, start freq, end freq]
+ *  boom:  low sine drop for weight   → [level, duration, start freq, end freq]
+ *  mech:  metallic action click      → [level, delay after shot]
+ *  verb:  how much reverb tail
+ */
+const GUN_SOUNDS = {
+  pistol: { gain: 0.9,  crack: [0.55, 0.012, 3000], blast: [0.85, 0.12, 5000, 700], boom: [0.6, 0.16, 160, 55],  mech: [0.12, 0.05], verb: 0.25 },
+  smg:    { gain: 0.75, crack: [0.45, 0.008, 3500], blast: [0.75, 0.07, 4500, 900], boom: [0.45, 0.09, 150, 60], mech: [0.1, 0.03],  verb: 0.18 },
+  rifle:  { gain: 1.0,  crack: [0.7,  0.012, 2500], blast: [1.0,  0.16, 4000, 500], boom: [0.85, 0.2, 130, 45],  mech: [0.12, 0.06], verb: 0.28 },
+  sniper: { gain: 1.2,  crack: [1.0,  0.02,  2000], blast: [1.1,  0.35, 3500, 300], boom: [1.1, 0.45, 110, 35],  mech: [0.3, 0.55],  verb: 0.45 },
+};
+const GUNS = new Set(Object.keys(GUN_SOUNDS));
+let gunBus = null;       // { dry, reverb } inputs of the gunshot mixing chain
+let gritCurve = null;    // soft-clip distortion curve for the blast layer
+
+/** Decodes a recording and trims the silence at its start (tight, instant attack). */
+async function loadSample(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const raw = await ctx.decodeAudioData(await res.arrayBuffer());
-  if (UNEDITED.has(name)) return raw;
   // find the first sample louder than 15% of the peak
   const ch = raw.getChannelData(0);
   let peak = 0;
@@ -49,7 +63,7 @@ function loadShotSamples() {
     sampleLoads[name] = (async () => {
       for (const url of urls) {
         try {
-          const b = await loadSample(url, name);
+          const b = await loadSample(url);
           samples[name] = b;
           return b;
         } catch (e) {
@@ -104,18 +118,103 @@ function stopFullSample(fadeSec = 0.8) {
   try { src.stop(t + fadeSec + 0.02); } catch { /* already stopped */ }
 }
 
+/** Stereo reverb impulse: decaying noise with a short pre-delay (a medium-sized room). */
+function makeImpulse(seconds, decay) {
+  const rate = ctx.sampleRate, len = Math.floor(rate * seconds), pre = Math.floor(rate * 0.012);
+  const ir = ctx.createBuffer(2, len, rate);
+  for (let c = 0; c < 2; c++) {
+    const d = ir.getChannelData(c);
+    for (let i = pre; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - (i - pre) / (len - pre), decay);
+  }
+  return ir;
+}
+
 /**
- * Plays the gunshot recording as it is (full length, original speed/pitch)
- * at SHOT_VOLUME. `vol` is 1 for your own shots; other players' shots are
- * also turned down by distance.
+ * Gunshot mixing chain:
+ *   dry  → compressor (punch, even loudness) → SHOT_VOLUME → speakers
+ *   send → reverb (room echo, darkened)      → compressor
  */
-function playShotSample(vol) {
+function makeGunBus() {
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -12; comp.knee.value = 6; comp.ratio.value = 4;
+  comp.attack.value = 0.001; comp.release.value = 0.15;
+  const out = ctx.createGain(); out.gain.value = SHOT_VOLUME;
+  comp.connect(out).connect(ctx.destination);
+  const reverb = ctx.createConvolver();
+  reverb.buffer = makeImpulse(1.6, 3.2);
+  const dark = ctx.createBiquadFilter(); dark.type = 'lowpass'; dark.frequency.value = 4500;
+  reverb.connect(dark).connect(comp);
+  // soft-clip curve that gives the blast layer some grit
+  const k = 6, n = 1024;
+  gritCurve = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; gritCurve[i] = ((1 + k) * x) / (1 + k * Math.abs(x)); }
+  return { dry: comp, reverb };
+}
+
+/** One filtered noise layer with a fast attack and exponential decay. */
+function noiseLayer(out, t, level, dur, type, f1, f2 = f1, grit = false) {
   const src = ctx.createBufferSource();
-  src.buffer = samples.shot;
+  src.buffer = noiseBuf;
+  const f = ctx.createBiquadFilter();
+  f.type = type; f.Q.value = type === 'bandpass' ? 4 : 0.7;
+  f.frequency.setValueAtTime(f1, t);
+  if (f2 !== f1) f.frequency.exponentialRampToValueAtTime(f2, t + dur);
   const g = ctx.createGain();
-  g.gain.value = SHOT_VOLUME * vol;
-  src.connect(g).connect(ctx.destination);
-  src.start();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(level, t + 0.0015);
+  g.gain.exponentialRampToValueAtTime(0.0003, t + dur);
+  let node = src.connect(f);
+  if (grit) { const ws = ctx.createWaveShaper(); ws.curve = gritCurve; node = node.connect(ws); }
+  node.connect(g).connect(out);
+  src.start(t, Math.random() * 0.6);
+  src.stop(t + dur + 0.02);
+}
+
+/**
+ * Plays a designed gunshot for weapon w. vol is 1 for your own shots and
+ * lower for other players' shots: distant shots are also muffled (low-pass)
+ * and have relatively more echo, like real distance.
+ */
+function playGunshot(w, vol) {
+  const S = GUN_SOUNDS[w] || GUN_SOUNDS.rifle;
+  const t = ctx.currentTime + 0.005;
+  const v = 0.94 + Math.random() * 0.12;            // small variation so shots never sound identical
+  const far = Math.max(0, Math.min(1, 1 - vol));
+
+  // per-shot voice: level → distance filter → dry + reverb send
+  const voice = ctx.createGain();
+  voice.gain.value = S.gain * vol * vol; // squared so distance really drops the level
+  const distance = ctx.createBiquadFilter();
+  distance.type = 'lowpass';
+  distance.frequency.value = 1200 + 15000 * (1 - far) * (1 - far);
+  voice.connect(distance);
+  distance.connect(gunBus.dry);
+  const send = ctx.createGain();
+  send.gain.value = S.verb * (1 + far * 1.5);
+  distance.connect(send).connect(gunBus.reverb);
+
+  const [cL, cD, cF] = S.crack;
+  noiseLayer(voice, t, cL, cD, 'highpass', cF * v);                          // 1. crack
+  const [bL, bD, bHi, bLo] = S.blast;
+  noiseLayer(voice, t, bL, bD * v, 'lowpass', bHi * v, bLo * v, true);       // 2. blast (with grit)
+
+  const [oL, oD, oHi, oLo] = S.boom;                                         // 3. boom
+  const osc = ctx.createOscillator();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(oHi * v, t);
+  osc.frequency.exponentialRampToValueAtTime(oLo, t + oD);
+  const og = ctx.createGain();
+  og.gain.setValueAtTime(0.0001, t);
+  og.gain.linearRampToValueAtTime(oL, t + 0.004);
+  og.gain.exponentialRampToValueAtTime(0.0003, t + oD);
+  osc.connect(og).connect(voice);
+  osc.start(t); osc.stop(t + oD + 0.02);
+
+  const [mL, mDelay] = S.mech;                                               // 4. mechanical click
+  if (mL > 0 && vol > 0.5) {
+    noiseLayer(voice, t + mDelay, mL, 0.025, 'bandpass', 4200 * v);
+    if (w === 'sniper') noiseLayer(voice, t + mDelay + 0.18, mL, 0.03, 'bandpass', 3000); // bolt back + forward
+  }
 }
 
 function ac() {
@@ -126,6 +225,7 @@ function ac() {
     master = ctx.createGain();
     master.gain.value = 0.45;
     master.connect(ctx.destination);
+    gunBus = makeGunBus();
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -168,7 +268,7 @@ export const Sound = {
 
   /** Gunshot; vol lets remote shots be quieter with distance. */
   shot(w, vol = 1) {
-    if (GUNS.has(w) && samples.shot && ac()) { playShotSample(vol); return; }
+    if (GUNS.has(w) && ac()) { playGunshot(w, vol); return; }
     switch (w) {
       case 'pistol':
         noise(0.13, 2600, 'lowpass', 0.7 * vol); tone(220, 0.07, 'square', 0.12 * vol, 70); break;
