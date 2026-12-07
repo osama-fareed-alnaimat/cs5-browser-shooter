@@ -13,25 +13,22 @@ const START_SOUND_SECONDS = 22;
 /** Each sound can list several files: the first one the browser can decode is used
  *  (shot.ogg is the gunshot; shot.m4a is a backup for browsers without Ogg support). */
 const SAMPLE_URLS = { shot: ['sounds/shot.ogg', 'sounds/shot.m4a'], start: ['sounds/start.m4a'] };
-const samples = {};      // name → trimmed AudioBuffer
+const samples = {};      // name → AudioBuffer
 const sampleLoads = {};  // name → Promise<AudioBuffer|null>
 let samplesLoading = false;
-/**
- * Per-weapon gunshot: sample = which recording, rate = pitch/speed,
- * len = max seconds played, gain = loudness. Change `sample` to swap sounds.
- */
-const SHOT_STYLE = {
-  pistol: { sample: 'shot',  rate: 1.15, len: 0.45, gain: 0.9 },
-  smg:    { sample: 'shot',  rate: 1.35, len: 0.25, gain: 0.75 },
-  rifle:  { sample: 'shot',  rate: 1.0,  len: 0.4,  gain: 1.0 },
-  sniper: { sample: 'shot',  rate: 0.75, len: 1.2,  gain: 1.2 },
-};
+/** Gunshot playback volume (1 = the recording's original loudness). Lower = quieter. */
+const SHOT_VOLUME = 0.35;
+/** Sounds played exactly as recorded: not trimmed, pitched or shortened. */
+const UNEDITED = new Set(['shot']);
+/** Weapons that use the recorded gunshot (the knife keeps its synthesized swoosh). */
+const GUNS = new Set(['pistol', 'smg', 'rifle', 'sniper']);
 
-/** Decodes a recording and trims the silence at its start. */
-async function loadSample(url) {
+/** Decodes a recording; unless it's in UNEDITED, trims the silence at its start. */
+async function loadSample(url, name) {
   const res = await fetch(url);
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const raw = await ctx.decodeAudioData(await res.arrayBuffer());
+  if (UNEDITED.has(name)) return raw;
   // find the first sample louder than 15% of the peak
   const ch = raw.getChannelData(0);
   let peak = 0;
@@ -52,7 +49,7 @@ function loadShotSamples() {
     sampleLoads[name] = (async () => {
       for (const url of urls) {
         try {
-          const b = await loadSample(url);
+          const b = await loadSample(url, name);
           samples[name] = b;
           return b;
         } catch (e) {
@@ -107,22 +104,18 @@ function stopFullSample(fadeSec = 0.8) {
   try { src.stop(t + fadeSec + 0.02); } catch { /* already stopped */ }
 }
 
-/** Plays a recorded shot with a fade-out so rapid fire doesn't pile up. */
-function playShotSample(w, vol) {
-  const st = SHOT_STYLE[w] || SHOT_STYLE.rifle;
-  const shotBuf = samples[st.sample];
-  const t = ctx.currentTime;
+/**
+ * Plays the gunshot recording as it is (full length, original speed/pitch)
+ * at SHOT_VOLUME. `vol` is 1 for your own shots; other players' shots are
+ * also turned down by distance.
+ */
+function playShotSample(vol) {
   const src = ctx.createBufferSource();
-  src.buffer = shotBuf;
-  src.playbackRate.value = st.rate * (0.96 + Math.random() * 0.08); // slight variation
+  src.buffer = samples.shot;
   const g = ctx.createGain();
-  const dur = Math.min(st.len, shotBuf.duration / st.rate);
-  g.gain.setValueAtTime(st.gain * vol, t);
-  g.gain.setValueAtTime(st.gain * vol, t + dur * 0.6);
-  g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
-  src.connect(g).connect(master);
-  src.start(t);
-  src.stop(t + dur + 0.02);
+  g.gain.value = SHOT_VOLUME * vol;
+  src.connect(g).connect(ctx.destination);
+  src.start();
 }
 
 function ac() {
@@ -175,8 +168,7 @@ export const Sound = {
 
   /** Gunshot; vol lets remote shots be quieter with distance. */
   shot(w, vol = 1) {
-    const st = SHOT_STYLE[w];
-    if (st && samples[st.sample] && ac()) { playShotSample(w, vol); return; }
+    if (GUNS.has(w) && samples.shot && ac()) { playShotSample(vol); return; }
     switch (w) {
       case 'pistol':
         noise(0.13, 2600, 'lowpass', 0.7 * vol); tone(220, 0.07, 'square', 0.12 * vol, 70); break;

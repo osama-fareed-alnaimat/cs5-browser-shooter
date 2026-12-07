@@ -9,14 +9,26 @@ import { MOVE, WEAPONS } from './config.js';
 import { bodyBlocked, moveBody, raycastMap, MAP_BOUNDS } from './map.js';
 import { dirFromAngles } from './weapons.js';
 
-export const BOT_NAMES = ['Bot Alpha', 'Bot Bravo', 'Bot Charlie', 'Bot Delta', 'Bot Echo', 'Bot Foxtrot', 'Bot Golf'];
+/** "Noob" bots: easy to kill, weak and slow to notice you (applies to every difficulty). */
+export const BOT_TUNING = {
+  health: 30,        // humans have 100 → one rifle body shot + a little, or 2 pistol shots
+  buyArmor: false,   // bots never wear armor
+  damageMult: 0.4,   // bots deal only 40% of normal weapon damage
+  weapons: ['smg', 'pistol'], // with free weapons, bots only pick weak guns (no rifle / sniper)
+  viewRange: 30,     // metres: bots don't notice enemies farther away than this
+  viewCone: 0.35,    // bots only notice enemies roughly in front of them (dot product, 0.35 ≈ ±70°)
+  fightSpeed: 0.3,   // movement speed while shooting (fraction of normal)
+  standStill: 0.7,   // chance a bot stands still instead of dodging while fighting
+};
+
+export const BOT_NAMES =['Bot Alpha', 'Bot Bravo', 'Bot Charlie', 'Bot Delta', 'Bot Echo', 'Bot Foxtrot', 'Bot Golf'];
 
 export const DIFFICULTY = {
   //        reaction(s) aim error(m) turn(rad/s) head chance  pause after shots  move speed
-  // Tuned to be beatable: bots miss often, react slowly and rarely go for the head.
-  easy:   { reaction: 1.2,  aimError: 1.1,  turnSpeed: 3,  headChance: 0.02, burstPause: 0.7,  speed: 0.75 },
-  normal: { reaction: 0.8,  aimError: 0.75, turnSpeed: 5,  headChance: 0.06, burstPause: 0.45, speed: 0.9 },
-  hard:   { reaction: 0.5,  aimError: 0.45, turnSpeed: 8,  headChance: 0.15, burstPause: 0.25, speed: 1.0 },
+  // Noob bots: they spray around you, react late, never aim for the head and stop often.
+  easy:   { reaction: 2.0,  aimError: 2.0,  turnSpeed: 1.8, headChance: 0,    burstPause: 1.2,  speed: 0.6 },
+  normal: { reaction: 1.5,  aimError: 1.5,  turnSpeed: 2.5, headChance: 0,    burstPause: 0.9,  speed: 0.7 },
+  hard:   { reaction: 1.0,  aimError: 1.0,  turnSpeed: 3.5, headChance: 0.03, burstPause: 0.6,  speed: 0.8 },
 };
 
 // ------------------------------------------------------------------ navigation grid
@@ -114,13 +126,11 @@ export function botBuy(game, p) {
   const free = game.settings.freeWeapons;
   const money = free ? Infinity : p.money;
   if (!p.inv.primary) {
-    const hard = p.bot.level === 'hard';
-    if (free) game._onBuy(p, ['rifle', 'rifle', 'smg', 'sniper'][Math.floor(Math.random() * 4)]); // variety
-    else if (hard && money >= 4750 + 650 && Math.random() < 0.25) game._onBuy(p, 'sniper');
-    else if (money >= 2700) game._onBuy(p, 'rifle');
-    else if (money >= 1200 + (game.teams ? 650 : 0)) game._onBuy(p, 'smg');
+    // noob bots only ever use weak guns
+    const pick = BOT_TUNING.weapons[Math.floor(Math.random() * BOT_TUNING.weapons.length)];
+    if (pick !== 'pistol' && money >= WEAPONS[pick].price) game._onBuy(p, pick);
   }
-  if (p.armor <= 0 && money >= 650) game._onBuy(p, 'armor');
+  if (BOT_TUNING.buyArmor && p.armor <= 0 && money >= 650) game._onBuy(p, 'armor');
   p.inv.slot = p.inv.primary ? 1 : 2;
 }
 
@@ -143,8 +153,16 @@ export function updateBot(game, p, dt, t) {
     if (q === p || !q.alive || (game.teams && q.team === p.team)) continue;
     const c = [q.pos.x, q.pos.y + 1.3, q.pos.z];
     const dist = Math.hypot(c[0] - eye[0], c[1] - eye[1], c[2] - eye[2]);
-    if (dist > 70 || dist >= bestDist) continue;
+    if (dist >= bestDist) continue;
     const dir = [(c[0] - eye[0]) / dist, (c[1] - eye[1]) / dist, (c[2] - eye[2]) / dist];
+    // noobs have tunnel vision: short range and only in front of them — unless
+    // they're already fighting this enemy or were just shot by them
+    const known = q === b.target || (b.alert && b.alert.id === q.id && t - b.alert.t < 2000);
+    if (!known) {
+      if (dist > BOT_TUNING.viewRange) continue;
+      const facing = -Math.sin(p.yaw) * dir[0] + -Math.cos(p.yaw) * dir[2];
+      if (facing < BOT_TUNING.viewCone) continue;
+    } else if (dist > 70) continue;
     if (raycastMap(eye, dir, dist) < dist - 0.2) continue;
     best = q; bestDist = dist;
   }
@@ -190,14 +208,14 @@ export function updateBot(game, p, dt, t) {
 
     // ---- strafe while fighting, close in when far away
     if (t >= b.strafeAt) {
-      b.strafe = Math.random() < 0.25 ? 0 : (Math.random() < 0.5 ? -1 : 1);
+      b.strafe = Math.random() < BOT_TUNING.standStill ? 0 : (Math.random() < 0.5 ? -1 : 1);
       b.strafeAt = t + 500 + Math.random() * 900;
     }
     const rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);   // right vector
     const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);  // forward vector
     wishX = rx * b.strafe; wishZ = rz * b.strafe;
     if (bestDist > 18 && wid !== 'sniper') { wishX += fx; wishZ += fz; }
-    speedMult = 0.6; // walk-ish while shooting
+    speedMult = BOT_TUNING.fightSpeed; // slow while shooting = easy target
     b.path = [];
   } else {
     // ---- no enemy in sight: reload, then hunt the nearest enemy

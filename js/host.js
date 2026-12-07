@@ -5,7 +5,7 @@
 // =====================================================================
 import { CONFIG, ECONOMY, WEAPONS, ARMOR, MOVE, BUY_ITEMS } from './config.js';
 import { SPAWNS, ALL_SPAWNS, raycastMap, rayAABB, inSpawnZone, MAP_BOUNDS, bodyBlocked } from './map.js';
-import { BotBrain, updateBot, botBuy, BOT_NAMES } from './bots.js';
+import { BotBrain, updateBot, botBuy, BOT_NAMES, BOT_TUNING } from './bots.js';
 
 const now = () => performance.now();
 const r2 = v => Math.round(v * 100) / 100;
@@ -317,7 +317,7 @@ export class HostGame {
       }
       p.inv.slot = p.inv.primary ? 1 : 2;
     }
-    p.alive = true; p.hp = 100;
+    p.alive = true; p.hp = p.isBot ? BOT_TUNING.health : 100;
     p.pos = { x: spot.x, y: spot.y, z: spot.z };
     p.yaw = spot.yaw; p.pitch = 0; p.crouch = false;
     p.sp++;
@@ -534,6 +534,7 @@ export class HostGame {
 
   _damage(victim, dmg, attacker, wid, headshot, src) {
     if (!victim.alive) return;
+    if (attacker && attacker.isBot && attacker !== victim) dmg *= BOT_TUNING.damageMult; // weak noob bots
     if (victim.armor > 0) {
       const absorbed = dmg * ARMOR.reduction;
       dmg -= absorbed;
