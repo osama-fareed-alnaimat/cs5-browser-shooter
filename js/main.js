@@ -81,6 +81,9 @@ function initMenu() {
   $('btn-music').onclick = () => { Music.toggleMute(); updateMusicButton(); };
   updateMusicButton();
   $('btn-addbot').onclick = () => S.net && S.net.send({ t: 'addbot', difficulty: $('bot-diff').value });
+  $('btn-continue').onclick = skipMapPreview;
+  // Enter also skips the map preview (host / practice only)
+  window.addEventListener('keydown', e => { if (e.key === 'Enter' && S.preview && !S.inGame && isHost()) { e.preventDefault(); skipMapPreview(); } });
   $('btn-create-go').onclick = createRoom;
   $('btn-join-go').onclick = joinRoom;
   $('join-code').addEventListener('keydown', e => { if (e.key === 'Enter') joinRoom(); });
@@ -593,6 +596,7 @@ function onMessage(m) {
       if (!m.system) Sound.chat();
       break;
     case 'start':
+      if (S.preview) Sound.stopJoinSound(); // preview was skipped: fade out the start sound
       enterGame(m.mode);
       break;
     case 'spawn':
@@ -735,8 +739,21 @@ function startMapPreview(ms) {
   }
   previewLabels.visible = true;
   weapons.viewModel.visible = false;
+  // only the host can skip the preview for everyone
+  $('btn-continue').classList.toggle('hidden', !isHost());
+  $('continue-wait').classList.toggle('hidden', isHost());
   $('hud').classList.add('hidden');
   show('game');
+}
+
+function isHost() { return !!(S.net && S.net.isHost); }
+
+/** Continue: the host ends the map preview and starts the match for everyone now. */
+function skipMapPreview() {
+  if (!S.preview || !isHost() || !S.net) return;
+  $('btn-continue').disabled = true;
+  S.net.send({ t: 'skipcountdown' });
+  setTimeout(() => { $('btn-continue').disabled = false; }, 1000);
 }
 
 function stopMapPreview() {

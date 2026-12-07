@@ -203,6 +203,14 @@ export class HostGame {
           this.net.kick(m.id);
         }
         break;
+      case 'skipcountdown':
+        // host pressed Continue during the map preview: start right away
+        if (id === this.hostId && this.startTimer && this.phase === 'lobby') {
+          clearTimeout(this.startTimer);
+          this.startTimer = null;
+          this._startMatch();
+        }
+        break;
       case 'addbot':
         if (id === this.hostId && !this.addBot(m.difficulty)) {
           this.net.sendTo(id, { t: 'msg', text: 'Room is full.' });

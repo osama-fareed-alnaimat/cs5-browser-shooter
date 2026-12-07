@@ -10,7 +10,9 @@ let ctx = null, master = null, noiseBuf = null;
 /** The start sound is cut to this length (with a fade-out), matching the start countdown. */
 const START_SOUND_SECONDS = 22;
 
-const SAMPLE_URLS = { shot: 'sounds/shot.m4a', start: 'sounds/start.m4a' };
+/** Each sound can list several files: the first one the browser can decode is used
+ *  (shot.ogg is the gunshot; shot.m4a is a backup for browsers without Ogg support). */
+const SAMPLE_URLS = { shot: ['sounds/shot.ogg', 'sounds/shot.m4a'], start: ['sounds/start.m4a'] };
 const samples = {};      // name → trimmed AudioBuffer
 const sampleLoads = {};  // name → Promise<AudioBuffer|null>
 let samplesLoading = false;
@@ -46,9 +48,20 @@ async function loadSample(url) {
 function loadShotSamples() {
   if (samplesLoading || !ctx) return;
   samplesLoading = true;
-  for (const [name, url] of Object.entries(SAMPLE_URLS)) {
-    sampleLoads[name] = loadSample(url).then(b => { samples[name] = b; return b; })
-      .catch(e => { console.warn('Could not load', url, '- using a synthesized sound instead.', e); return null; });
+  for (const [name, urls] of Object.entries(SAMPLE_URLS)) {
+    sampleLoads[name] = (async () => {
+      for (const url of urls) {
+        try {
+          const b = await loadSample(url);
+          samples[name] = b;
+          return b;
+        } catch (e) {
+          console.warn('Could not load', url, e);
+        }
+      }
+      console.warn(`No playable file for "${name}" - using a synthesized sound instead.`);
+      return null;
+    })();
   }
 }
 
