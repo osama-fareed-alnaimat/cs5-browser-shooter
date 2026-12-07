@@ -15,7 +15,10 @@ A small multiplayer 3D first-person shooter inspired by Counter-Strike. It runs 
 - **Teams mode:** auto-balanced teams, 5 s freeze time, 2 min rounds, elimination or time-out wins (CT wins on time-out), dead players spectate teammates, and a match summary at the end.
 - **Free-for-all mode:** respawn after 3 s; the first player to 20 kills wins.
 - Economy: start with $800, max $16000. +$300 per kill, +$3250 for a round win, +$1900 for a round loss.
-- Buy menu (**B**): SMG, Rifle (fixed recoil pattern), Sniper (right-click scope), Armor and Grenades (bouncing, area damage). Weapons are dropped on death and can be picked up.
+- Buy menu (**B**): SMG, Rifle (fixed recoil pattern), Sniper (right-click scope), Armor, Grenades (bouncing, area damage) and Medkits (+50 HP, used with **H**). Weapons are dropped on death and can be picked up.
+- Damage: body shots to kill a 100 HP player — pistol 4, SMG 5, rifle 3, sniper 2. Every headshot deals 50. The knife kills with one hit.
+- Two maps, chosen in Create Room / Practice or by the host in the lobby: **Classic** (three lanes) and **Sandstorm**, an original desert map with two bomb sites, long and short routes, mid doors and tunnels.
+- Detailed low-poly guns, gloved first-person hands and animated soldiers in team uniforms; health and armor shown as bars.
 - HUD: dynamic crosshair, HP and armor, ammo, money, round timer, team scores, kill feed with headshot icon, Tab scoreboard with ping, hit marker, damage direction indicator, red flash when hit, and chat.
 - **Free weapons option** (on by default in Create Room and Practice): everything in the buy menu costs $0 and can be bought any time you're alive. Untick it to play with the normal economy.
 - **Practice vs Bots (offline):** play Free-for-all or Teams against 1-4 bots (easy / normal / hard). No internet players are involved. Hosts of online rooms can also add bots from the lobby to fill empty slots.
@@ -33,6 +36,7 @@ A small multiplayer 3D first-person shooter inspired by Counter-Strike. It runs 
 | Left click | Shoot / throw grenade |
 | Right click | Aim (sniper: scope) |
 | R | Reload |
+| H | Use a medkit (+50 HP) |
 | 1-4 / mouse wheel | Primary, pistol, knife, grenade |
 | G | Drop primary weapon |
 | B | Buy menu (freeze time, the first 15 s of a round, in your spawn) |
@@ -50,9 +54,10 @@ js/network.js   PeerJS host/client logic and the message protocol
 js/host.js      authoritative game logic (runs only in the host's browser)
 js/player.js    input (pointer lock), movement, collision, camera
 js/weapons.js   weapons, shooting, spread, recoil, view model
-js/map.js       map boxes (shared by rendering and physics), raycasts
-js/hud.js       HUD, scoreboard, kill feed, chat, buy menu
+js/map.js       maps (Classic, Sandstorm): boxes shared by rendering and physics, spawns, raycasts
+js/models.js    detailed gun, hand and soldier models
 js/bots.js      bot AI: grid navigation, aiming, shooting, buying
+js/hud.js       HUD, scoreboard, kill feed, chat, buy menu
 js/audio.js     sounds (Web Audio API): recordings + synthesized effects, menu music
 sounds/shot.m4a   recorded gunshot (pitched per weapon; replace it to change the sound)
 sounds/start.m4a  plays in full (up to 22 s, at full volume) when you join a room, when someone joins, and during the 22 s "Match starting" countdown with a map flyover

@@ -6,7 +6,7 @@
 // host code as humans, reload and buy weapons.
 // =====================================================================
 import { MOVE, WEAPONS } from './config.js';
-import { bodyBlocked, moveBody, raycastMap, MAP_BOUNDS } from './map.js';
+import { bodyBlocked, moveBody, raycastMap, MAP_BOUNDS, getMapVersion } from './map.js';
 import { dirFromAngles } from './weapons.js';
 
 /** "Noob" bots: easy to kill, weak and slow to notice you (applies to every difficulty). */
@@ -34,6 +34,7 @@ export const DIFFICULTY = {
 // ------------------------------------------------------------------ navigation grid
 const GRID = 2;          // metres between nodes
 let NODES = null;        // [{x, z, n: [neighbour indices]}]
+let NODES_VERSION = -1;  // map version the grid was built for
 
 function segmentClear(ax, az, bx, bz, r) {
   const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.25);
@@ -46,7 +47,8 @@ function segmentClear(ax, az, bx, bz, r) {
 
 /** Builds the walkable node grid once (floor level only). */
 function nav() {
-  if (NODES) return NODES;
+  if (NODES && NODES_VERSION === getMapVersion()) return NODES; // rebuilt when the map changes
+  NODES_VERSION = getMapVersion();
   NODES = [];
   const index = new Map();
   for (let x = MAP_BOUNDS.minX + 1; x <= MAP_BOUNDS.maxX - 1; x += GRID) {

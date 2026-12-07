@@ -95,11 +95,21 @@
   #center-msg { top: 24%; font-size: 34px; }
   #sub-msg { top: calc(24% + 48px); font-size: 17px; color: #ddd; }
   #center-msg.show, #sub-msg.show { opacity: 1; }
-  #bottom-left { position: absolute; left: 20px; bottom: 18px; display: flex; gap: 20px; }
-  .stat { background: rgba(0,0,0,.45); padding: 6px 14px; border-radius: 6px; font-size: 30px; }
-  .stat .lbl { font-size: 12px; color: #bbb; margin-right: 8px; vertical-align: middle; }
-  .stat.low { color: #ff5050; }
-  #money { position: absolute; left: 20px; bottom: 80px; font-size: 22px; color: #7ddf64; background: rgba(0,0,0,.45); padding: 4px 12px; border-radius: 6px; }
+  /* vitals: health / armor bars */
+  #bottom-left { position: absolute; left: 20px; bottom: 18px; width: 300px; display: flex; flex-direction: column; gap: 8px; }
+  .bar-row { display: flex; align-items: center; gap: 10px; background: rgba(8,10,14,.55); padding: 7px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,.06); }
+  .bar-icon { width: 20px; text-align: center; font-size: 17px; }
+  .bar-icon.hp { color: #6be38a; } .bar-icon.armor { color: #6fa8ff; }
+  .bar { flex: 1; height: 10px; background: rgba(255,255,255,.12); border-radius: 5px; overflow: hidden; }
+  .bar .fill { height: 100%; width: 100%; border-radius: 5px; transition: width .2s ease; }
+  .fill.hp { background: linear-gradient(90deg, #3fbf62, #7de89a); }
+  .fill.hp.mid { background: linear-gradient(90deg, #d9a521, #f1cc5b); }
+  .fill.hp.low { background: linear-gradient(90deg, #d93b3b, #ff7070); animation: pulse 0.8s infinite alternate; }
+  .fill.armor { background: linear-gradient(90deg, #3f78d9, #86b2ff); }
+  @keyframes pulse { from { opacity: 1; } to { opacity: .55; } }
+  .bar-num { width: 44px; text-align: right; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .bar-row.low .bar-num { color: #ff6060; }
+  #money { position: absolute; left: 20px; bottom: 112px; font-size: 22px; color: #7ddf64; background: rgba(0,0,0,.45); padding: 4px 12px; border-radius: 6px; }
   #bottom-right { position: absolute; right: 20px; bottom: 18px; text-align: right; }
   #weapon-name { font-size: 15px; color: #ddd; }
   #ammo { font-size: 34px; background: rgba(0,0,0,.45); padding: 4px 14px; border-radius: 6px; display: inline-block; margin-top: 4px; }
@@ -108,7 +118,7 @@
   #slots { margin-top: 8px; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
   .slot { font-size: 12px; color: #aaa; background: rgba(0,0,0,.35); padding: 2px 8px; border-radius: 3px; }
   .slot.active { color: #fff; background: rgba(255,204,51,.35); }
-  #buy-hint { position: absolute; left: 20px; bottom: 118px; font-size: 14px; color: var(--accent); }
+  #buy-hint { position: absolute; left: 20px; bottom: 150px; font-size: 14px; color: var(--accent); }
   #spectate { position: absolute; bottom: 120px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.6); padding: 8px 18px; border-radius: 6px; }
   #netinfo { position: absolute; top: 8px; left: 10px; font-size: 12px; color: #ccc; }
   #chatlog { position: absolute; left: 20px; bottom: 160px; width: 380px; max-height: 200px; overflow: hidden; font-size: 14px; display: flex; flex-direction: column; justify-content: flex-end; }
@@ -171,6 +181,8 @@
 <div id="create" class="screen menu-screen hidden">
   <div class="card">
     <h2>Create Room</h2>
+    <label for="map">Map</label>
+    <select id="map"></select>
     <label for="mode">Mode</label>
     <select id="mode">
       <option value="teams">Teams — CT vs T rounds</option>
@@ -193,6 +205,8 @@
   <div class="card">
     <h2>Practice vs Bots</h2>
     <div class="muted">Free offline mode — no room code, no internet players.</div>
+    <label for="practice-map">Map</label>
+    <select id="practice-map"></select>
     <label for="practice-mode">Mode</label>
     <select id="practice-mode">
       <option value="ffa">Free-for-all deathmatch</option>
@@ -253,6 +267,7 @@
       <div class="code-big" id="lobby-code">-----</div>
       <button id="btn-copy" class="small">Copy invite link</button>
       <div id="lobby-mode" class="muted" style="margin-top:10px"></div>
+      <div class="row" style="margin-top:10px;align-items:center;gap:8px"><span class="muted" style="flex:0 0 auto">Map:</span><select id="lobby-map" style="flex:1"></select><strong id="lobby-map-name" style="flex:1"></strong></div>
       <h3 style="margin:18px 0 4px">Players <span id="lobby-count" class="muted"></span></h3>
       <div id="lobby-players"></div>
       <div id="bot-controls" class="row hidden">
@@ -321,8 +336,8 @@
     <div id="buy-hint"></div>
     <div id="money">$800</div>
     <div id="bottom-left">
-      <div class="stat"><span class="lbl">HP</span><span id="hp">100</span></div>
-      <div class="stat"><span class="lbl">ARMOR</span><span id="armor">0</span></div>
+      <div class="bar-row" id="hp-row"><span class="bar-icon hp">✚</span><div class="bar"><div id="hp-fill" class="fill hp"></div></div><span id="hp" class="bar-num">100</span></div>
+      <div class="bar-row"><span class="bar-icon armor">⛨</span><div class="bar"><div id="armor-fill" class="fill armor" style="width:0%"></div></div><span id="armor" class="bar-num">0</span></div>
     </div>
     <div id="bottom-right">
       <div id="weapon-name"></div>
@@ -333,7 +348,7 @@
     <div id="buymenu" class="panel hidden">
       <h3><span>Buy menu</span><span id="buy-money" style="color:#7ddf64"></span></h3>
       <div id="buy-list"></div>
-      <div class="muted" style="font-size:12px;margin-top:8px">Press 1-5 to buy · B or Esc to close</div>
+      <div class="muted" style="font-size:12px;margin-top:8px">Press 1-6 to buy · B or Esc to close</div>
     </div>
     <div id="scoreboard" class="panel hidden"></div>
 

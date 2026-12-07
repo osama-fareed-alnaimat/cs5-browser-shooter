@@ -1,5 +1,5 @@
 // =====================================================================
-// map.js — map geometry. The BOXES list is the single source of truth:
+// map.js — maps (see MAPS) and shared geometry. The BOXES list is the single source of truth:
 // it is used for rendering AND for collision / raycasts on every peer
 // (client prediction and host hit detection).
 // Coordinates: X = east/west (CT spawn at +X, T spawn at -X), Y = up.
@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { MOVE } from './config.js';
 
-/** @type {{min:number[],max:number[],kind:string}[]} */
+/** @type {{min:number[],max:number[],kind:string}[]} Active map's boxes (mutated in place by setMap). */
 export const BOXES = [];
 
 function box(x1, z1, x2, z2, y1, y2, kind) {
@@ -20,78 +20,175 @@ function box(x1, z1, x2, z2, y1, y2, kind) {
 function crate(x, z, size = 1.2, h = 1.0, y0 = 0) {
   box(x - size / 2, z - size / 2, x + size / 2, z + size / 2, y0, y0 + h, 'crate');
 }
+const spawnList = (pts, yaw) => pts.map(([x, z]) => ({ x, y: 0, z, yaw }));
 
-// ---------- Layout ----------
-// floor + outer walls
-box(-33, -21, 33, 21, -1, 0, 'floor');
-box(-33, 20, 33, 21, 0, 7, 'outer');
-box(-33, -21, 33, -20, 0, 7, 'outer');
-box(-33, -20, -32, 20, 0, 7, 'outer');
-box(32, -20, 33, 20, 0, 7, 'outer');
+// =====================================================================
+// MAPS — every map: layout, spawns, buy zones, preview labels, colours.
+// =====================================================================
+export const MAPS = {
+  // ------------------------------------------------------------ Classic
+  classic: {
+    name: 'Classic', description: 'Three lanes with a raised middle platform',
+    bounds: { minX: -32, maxX: 32, minZ: -20, maxZ: 20 },
+    build() {
+      box(-33, -21, 33, 21, -1, 0, 'floor');
+      box(-33, 20, 33, 21, 0, 7, 'outer');
+      box(-33, -21, 33, -20, 0, 7, 'outer');
+      box(-33, -20, -32, 20, 0, 7, 'outer');
+      box(32, -20, 33, 20, 0, 7, 'outer');
+      // lane dividers along X (z = ±6..7) with two doorways each
+      for (const s of [1, -1]) {
+        const z1 = 6 * s, z2 = 7 * s;
+        box(-18, z1, -7, z2, 0, 4, 'wall');
+        box(-4, z1, 4, z2, 0, 4, 'wall');
+        box(7, z1, 18, z2, 0, 4, 'wall');
+        box(-7, z1, -4, z2, 3, 4, 'wall');
+        box(4, z1, 7, z2, 3, 4, 'wall');
+      }
+      // spawn room walls (x = ±20..21) with three doorways
+      for (const s of [1, -1]) {
+        const x1 = 20 * s, x2 = 21 * s;
+        box(x1, -20, x2, -15, 0, 4, 'wall');
+        box(x1, -11, x2, -3, 0, 4, 'wall');
+        box(x1, 3, x2, 11, 0, 4, 'wall');
+        box(x1, 15, x2, 20, 0, 4, 'wall');
+        box(x1, -15, x2, -11, 3, 4, 'wall');
+        box(x1, -3, x2, 3, 3, 4, 'wall');
+        box(x1, 11, x2, 15, 3, 4, 'wall');
+      }
+      // raised platform in the middle with steps
+      box(-3, -3, 3, 3, 0, 1.1, 'platform');
+      box(-4.2, -1.5, -3, 1.5, 0, 0.55, 'step');
+      box(3, -1.5, 4.2, 1.5, 0, 0.55, 'step');
+      crate(-12, -3.5); crate(-12, 2.5); crate(12, 3.5); crate(12, -2.5);
+      crate(-8, 4.6, 1.0, 1.0); crate(8, -4.6, 1.0, 1.0);
+      crate(-15.5, 0, 1.4, 1.0); crate(15.5, 0, 1.4, 1.0); crate(15.5, 0, 1.0, 0.9, 1.0);
+      box(-1, 11, 1, 16, 0, 3, 'wall');
+      crate(-10, 12.5, 1.4); crate(-10, 12.5, 1.0, 0.9, 1.0); crate(-8.6, 13.2);
+      crate(9.5, 16); crate(13, 9.5); crate(5, 18.5); crate(-14, 18.2);
+      box(-1, -16, 1, -11, 0, 3, 'wall');
+      crate(10, -12.5, 1.4); crate(10, -12.5, 1.0, 0.9, 1.0); crate(8.6, -13.2);
+      crate(-9.5, -16); crate(-13, -9.5); crate(-5, -18.5); crate(14, -18.2);
+      crate(26, -9.5); crate(27, 10); crate(30.5, 0, 1.2, 1.0);
+      crate(-26, 9.5); crate(-27, -10); crate(-30.5, 0, 1.2, 1.0);
+    },
+    spawns: {
+      CT: spawnList([[25, -3], [25, 3], [28, -6], [28, 0], [28, 6]], Math.PI / 2),
+      T: spawnList([[-25, -3], [-25, 3], [-28, -6], [-28, 0], [-28, 6]], -Math.PI / 2),
+    },
+    extraSpawns: [
+      { x: 0, y: 1.1, z: 0, yaw: 0 }, { x: -10, y: 0, z: 16, yaw: Math.PI }, { x: 10, y: 0, z: -16, yaw: 0 },
+      { x: 14, y: 0, z: 13, yaw: Math.PI / 2 }, { x: -14, y: 0, z: -13, yaw: -Math.PI / 2 },
+    ],
+    buyZone: { CT: p => p.x > 21, T: p => p.x < -21 },
+    labels: [['CT SPAWN', '#7fa6ff', 26.5, 0], ['T SPAWN', '#ffc069', -26.5, 0], ['MIDDLE', '#ffffff', 0, 0],
+      ['NORTH LANE', '#dddddd', 0, 14], ['SOUTH LANE', '#dddddd', 0, -14]],
+    look: { sky: 0x9cc6e8, wall: 0xffffff, outer: 0xc8b088, floor: 0xffffff },
+  },
 
-// lane dividers along X (z = ±6..7) with two doorways each
-for (const s of [1, -1]) {
-  const z1 = 6 * s, z2 = 7 * s;
-  box(-18, z1, -7, z2, 0, 4, 'wall');
-  box(-4, z1, 4, z2, 0, 4, 'wall');
-  box(7, z1, 18, z2, 0, 4, 'wall');
-  box(-7, z1, -4, z2, 3, 4, 'wall'); // door lintels
-  box(4, z1, 7, z2, 3, 4, 'wall');
-}
-
-// spawn room walls (x = ±20..21) with three doorways (one per lane)
-for (const s of [1, -1]) {
-  const x1 = 20 * s, x2 = 21 * s;
-  box(x1, -20, x2, -15, 0, 4, 'wall');
-  box(x1, -11, x2, -3, 0, 4, 'wall');
-  box(x1, 3, x2, 11, 0, 4, 'wall');
-  box(x1, 15, x2, 20, 0, 4, 'wall');
-  box(x1, -15, x2, -11, 3, 4, 'wall');
-  box(x1, -3, x2, 3, 3, 4, 'wall');
-  box(x1, 11, x2, 15, 3, 4, 'wall');
-}
-
-// raised platform in the middle with steps on both sides
-box(-3, -3, 3, 3, 0, 1.1, 'platform');
-box(-4.2, -1.5, -3, 1.5, 0, 0.55, 'step');
-box(3, -1.5, 4.2, 1.5, 0, 0.55, 'step');
-
-// middle lane crates
-crate(-12, -3.5); crate(-12, 2.5); crate(12, 3.5); crate(12, -2.5);
-crate(-8, 4.6, 1.0, 1.0); crate(8, -4.6, 1.0, 1.0);
-crate(-15.5, 0, 1.4, 1.0); crate(15.5, 0, 1.4, 1.0); crate(15.5, 0, 1.0, 0.9, 1.0);
-
-// north lane (z 7..20)
-box(-1, 11, 1, 16, 0, 3, 'wall');
-crate(-10, 12.5, 1.4); crate(-10, 12.5, 1.0, 0.9, 1.0); crate(-8.6, 13.2);
-crate(9.5, 16); crate(13, 9.5); crate(5, 18.5); crate(-14, 18.2);
-// south lane (z -20..-7)
-box(-1, -16, 1, -11, 0, 3, 'wall');
-crate(10, -12.5, 1.4); crate(10, -12.5, 1.0, 0.9, 1.0); crate(8.6, -13.2);
-crate(-9.5, -16); crate(-13, -9.5); crate(-5, -18.5); crate(14, -18.2);
-// spawn cover
-crate(26, -9.5); crate(27, 10); crate(30.5, 0, 1.2, 1.0);
-crate(-26, 9.5); crate(-27, -10); crate(-30.5, 0, 1.2, 1.0);
-
-export const SPAWNS = {
-  CT: [[25, -3], [25, 3], [28, -6], [28, 0.0], [28, 6]].map(([x, z]) => ({ x, y: 0, z, yaw: Math.PI / 2 })),
-  T: [[-25, -3], [-25, 3], [-28, -6], [-28, 0.0], [-28, 6]].map(([x, z]) => ({ x, y: 0, z, yaw: -Math.PI / 2 })),
+  // ------------------------------------------------------------ Sandstorm (original desert map)
+  // Two bomb sites (A north-east, B south-east), T spawn west, CT spawn east.
+  // Routes: Long A (north), Short A via the catwalk gap, Mid with mid-doors,
+  // Tunnels to B (south) with a lower-tunnel link to mid.
+  sandstorm: {
+    name: 'Sandstorm', description: 'Desert town with two bomb sites, long, short, mid and tunnels',
+    bounds: { minX: -40, maxX: 40, minZ: -28, maxZ: 28 },
+    build() {
+      box(-41, -29, 41, 29, -1, 0, 'floor');
+      box(-41, 28, 41, 29, 0, 8, 'outer');
+      box(-41, -29, 41, -28, 0, 8, 'outer');
+      box(-41, -28, -40, 28, 0, 8, 'outer');
+      box(40, -28, 41, 28, 0, 8, 'outer');
+      // --- buildings (6 m tall)
+      box(-28, 6, -8, 20, 0, 6, 'wall');        // block between mid and long
+      box(-8, 6, 4, 14, 0, 6, 'wall');          // mid north wall (west of catwalk)
+      box(8, 6, 13, 14, 0, 6, 'wall');          // mid north wall (east of catwalk)
+      box(-8, 18, 10, 20, 0, 4, 'wall');        // wall between short and long
+      box(13, 6, 26, 12, 0, 6, 'wall');         // A-side block next to CT
+      box(-28, -18, -6, -6, 0, 6, 'wall');      // block between mid and tunnels (west)
+      box(-2, -18, 13, -6, 0, 6, 'wall');       // block between mid and tunnels (east) — gap = lower tunnel
+      box(13, -12, 26, -6, 0, 6, 'wall');       // B-side block next to CT
+      // --- mid doors (x 13..14) with a gap in the centre and a lintel
+      box(13, -6, 14, -2, 0, 5, 'wall');
+      box(13, 2, 14, 6, 0, 5, 'wall');
+      box(13, -2, 14, 2, 3.2, 5, 'wall');
+      // --- long doors (x -20..-19) with a gap
+      box(-20, 20, -19, 22.2, 0, 5, 'wall');
+      box(-20, 25, -19, 28, 0, 5, 'wall');
+      box(-20, 22.2, -19, 25, 3.2, 5, 'wall');
+      // --- bomb site A: raised platform with steps
+      box(28, 18, 36, 26, 0, 1.1, 'platform');
+      box(26.8, 20, 28, 24, 0, 0.55, 'step');
+      crate(22, 16, 1.4); crate(22, 16, 1.0, 0.9, 1.0); crate(32, 14, 1.2); crate(38, 21, 1.2); crate(20, 25, 1.2);
+      crate(33, 22, 1.2, 1.0, 1.1);
+      // --- bomb site B: platform with steps
+      box(30, -26, 38, -18, 0, 1.0, 'platform');
+      box(28.8, -24, 30, -20, 0, 0.5, 'step');
+      crate(22, -15, 1.4); crate(22, -15, 1.0, 0.9, 1.0); crate(24, -24, 1.2); crate(35, -14, 1.2); crate(34, -22, 1.2, 1.0, 1.0);
+      // --- spawns
+      crate(-35, -7, 1.2); crate(-33, 8, 1.4); crate(-38, 1, 1.2, 1.0);
+      crate(37, -4.5, 1.2); crate(37, 4.5, 1.4); crate(20, 3, 1.2); crate(22, -3, 1.2);
+      // --- mid
+      crate(-16, -2.5, 1.4); crate(-16, -2.5, 1.0, 0.9, 1.0); crate(-4, 3.5, 1.2); crate(4, -3.5, 1.2); crate(6, 1.5, 1.4, 1.3);
+      // --- short, long, tunnels
+      crate(0, 16, 1.2); crate(12, 16, 1.4);
+      crate(-6, 26, 1.4); crate(4, 22, 1.2); crate(12, 26, 1.2);
+      crate(-20, -23, 1.2); crate(-8, -26, 1.2); crate(4, -21, 1.4); crate(4, -21, 1.0, 0.9, 1.0);
+    },
+    spawns: {
+      CT: spawnList([[31, -3], [31, 3], [34, 0], [34, -5.5], [34, 5.5]], Math.PI / 2),
+      T: spawnList([[-34, -4], [-34, 0], [-34, 4], [-36.5, -2], [-36.5, 2]], -Math.PI / 2),
+    },
+    extraSpawns: [
+      { x: -10, y: 0, z: 0, yaw: -Math.PI / 2 }, { x: -4, y: 0, z: 24, yaw: -Math.PI / 2 }, { x: -4, y: 0, z: 16, yaw: -Math.PI / 2 },
+      { x: 24, y: 0, z: 20, yaw: Math.PI / 2 }, { x: 24, y: 0, z: -20, yaw: Math.PI / 2 },
+      { x: -14, y: 0, z: -23, yaw: -Math.PI / 2 }, { x: 18, y: 0, z: 0, yaw: Math.PI / 2 },
+    ],
+    buyZone: { CT: p => p.x > 28 && Math.abs(p.z) < 8, T: p => p.x < -28 && Math.abs(p.z) < 10 },
+    labels: [['T SPAWN', '#ffc069', -34, 0], ['CT SPAWN', '#7fa6ff', 34, 0], ['MID', '#ffffff', -6, 0],
+      ['LONG A', '#ffe3a8', -10, 24], ['SHORT A', '#ffe3a8', 1, 16], ['SITE A', '#ff8a7a', 30, 22],
+      ['TUNNELS', '#ffe3a8', -12, -23], ['SITE B', '#ff8a7a', 30, -20]],
+    look: { sky: 0xeed6a8, wall: 0xffe0b8, outer: 0xd9a86c, floor: 0xffe6c4 },
+  },
 };
+
+/** Maps offered in the menus, in order. */
+export const MAP_LIST = Object.entries(MAPS).map(([id, m]) => ({ id, name: m.name, description: m.description }));
+
+export const SPAWNS = { CT: [], T: [] };
 /** All spawn points, used by free-for-all */
-export const ALL_SPAWNS = [
-  ...SPAWNS.CT, ...SPAWNS.T,
-  { x: 0, y: 1.1, z: 0, yaw: 0 }, { x: -10, y: 0, z: 16, yaw: Math.PI }, { x: 10, y: 0, z: -16, yaw: 0 },
-  { x: 14, y: 0, z: 13, yaw: Math.PI / 2 }, { x: -14, y: 0, z: -13, yaw: -Math.PI / 2 },
-];
+export const ALL_SPAWNS = [];
+export const MAP_BOUNDS = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+let currentMapId = null;
+let mapVersion = 0;
 
-export const MAP_BOUNDS = { minX: -32, maxX: 32, minZ: -20, maxZ: 20 };
-
-/** True if a position is inside the given team's spawn room (buy zone). */
-export function inSpawnZone(team, pos) {
-  if (team === 'CT') return pos.x > 21;
-  if (team === 'T') return pos.x < -21;
-  return false;
+/** Switches the active map (collision, spawns, bounds). Returns true if it changed. */
+export function setMap(id) {
+  if (!MAPS[id]) id = 'classic';
+  if (id === currentMapId) return false;
+  const def = MAPS[id];
+  BOXES.length = 0;
+  def.build();
+  SPAWNS.CT.length = 0; SPAWNS.CT.push(...def.spawns.CT);
+  SPAWNS.T.length = 0; SPAWNS.T.push(...def.spawns.T);
+  ALL_SPAWNS.length = 0; ALL_SPAWNS.push(...def.spawns.CT, ...def.spawns.T, ...def.extraSpawns);
+  Object.assign(MAP_BOUNDS, def.bounds);
+  currentMapId = id;
+  mapVersion++;
+  return true;
 }
+export function getMapId() { return currentMapId; }
+/** Changes every time the map changes (bots use it to rebuild navigation). */
+export function getMapVersion() { return mapVersion; }
+export function mapLabels() { return MAPS[currentMapId].labels; }
+
+/** True if a position is inside the given team's buy zone (spawn area). */
+export function inSpawnZone(team, pos) {
+  const z = MAPS[currentMapId].buyZone[team];
+  return z ? z(pos) : false;
+}
+
+setMap('classic');
 
 // ---------- Collision / raycasts (shared) ----------
 
@@ -198,8 +295,12 @@ function worldUV(geo, sx, sy, sz, tile) {
   }
 }
 
-/** Builds meshes + lights for the map and adds them to the scene. */
+/**
+ * Builds meshes + lights for the active map and adds them to the scene.
+ * Returns the group so it can be removed when the map changes.
+ */
 export function buildMap(scene) {
+  const look = MAPS[currentMapId].look;
   const floorTex = makeTexture((g, s) => {
     g.fillStyle = '#b59f78'; g.fillRect(0, 0, s, s);
     speckle(g, s, 500, 0.12);
@@ -224,9 +325,9 @@ export function buildMap(scene) {
   });
 
   const mats = {
-    floor: new THREE.MeshLambertMaterial({ map: floorTex }),
-    outer: new THREE.MeshLambertMaterial({ map: wallTex, color: 0xc8b088 }),
-    wall: new THREE.MeshLambertMaterial({ map: wallTex }),
+    floor: new THREE.MeshLambertMaterial({ map: floorTex, color: look.floor }),
+    outer: new THREE.MeshLambertMaterial({ map: wallTex, color: look.outer }),
+    wall: new THREE.MeshLambertMaterial({ map: wallTex, color: look.wall }),
     crate: new THREE.MeshLambertMaterial({ map: crateTex }),
     platform: new THREE.MeshLambertMaterial({ map: wallTex, color: 0x9a9a9a }),
     step: new THREE.MeshLambertMaterial({ map: wallTex, color: 0x8a8a8a }),
@@ -247,17 +348,18 @@ export function buildMap(scene) {
   }
   scene.add(group);
 
-  // sky + lights
-  scene.background = new THREE.Color(0x9cc6e8);
-  scene.fog = new THREE.Fog(0x9cc6e8, 60, 140);
-  scene.add(new THREE.HemisphereLight(0xdfefff, 0x8a7458, 0.9));
+  // sky + lights (inside the group so a map change removes them too)
+  scene.background = new THREE.Color(look.sky);
+  scene.fog = new THREE.Fog(look.sky, 70, 170);
+  group.add(new THREE.HemisphereLight(0xdfefff, 0x8a7458, 0.9));
   const sun = new THREE.DirectionalLight(0xfff1d6, 1.6);
   sun.position.set(18, 40, 12);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   const sc = sun.shadow.camera;
-  sc.left = -38; sc.right = 38; sc.top = 26; sc.bottom = -26; sc.near = 1; sc.far = 100;
+  const B = MAP_BOUNDS;
+  sc.left = B.minX - 6; sc.right = B.maxX + 6; sc.top = B.maxZ + 6; sc.bottom = B.minZ - 6; sc.near = 1; sc.far = 120;
   sun.shadow.bias = -0.0008;
-  scene.add(sun);
+  group.add(sun);
   return group;
 }

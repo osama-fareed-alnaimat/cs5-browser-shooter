@@ -6,6 +6,7 @@
 // =====================================================================
 import * as THREE from 'three';
 import { WEAPONS, MOVE } from './config.js';
+import { buildGunModel, buildHands, LEFT_HAND_Z } from './models.js';
 
 /** View direction from yaw/pitch (yaw 0 looks toward -Z). */
 export function dirFromAngles(yaw, pitch) {
@@ -201,32 +202,26 @@ export class WeaponSystem {
   }
 
   // ---------------------------------------------------------------- view model
+  /** Sleeve colour of the first-person arms (team uniform). */
+  setSleeve(color) {
+    if (this.sleeve === color) return;
+    this.sleeve = color;
+    this.modelFor = null; // rebuild with the new colour
+    this._refreshModel();
+  }
+
+  /** Builds the detailed first-person gun plus gloved hands (see models.js). */
   _refreshModel() {
     const id = this.current;
     if (this.modelFor === id) return;
     this.modelFor = id;
-    for (const c of [...this.viewModel.children]) { this.viewModel.remove(c); c.geometry.dispose(); c.material.dispose(); }
-    const m = WEAPONS[id].model;
-    const mat = col => new THREE.MeshLambertMaterial({ color: col, depthTest: false, depthWrite: false });
-    const add = (w, h, l, x, y, z, col) => {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), mat(col));
-      mesh.position.set(x, y, z);
-      mesh.renderOrder = 999;
-      this.viewModel.add(mesh);
-    };
-    if (id === 'knife') {
-      add(0.035, 0.05, 0.1, 0, -0.02, 0.05, 0x222222);   // handle
-      add(0.012, 0.04, m.len, 0, 0, -m.len / 2, m.color); // blade
-    } else if (id === 'grenade') {
-      add(0.09, 0.11, 0.09, 0, 0, 0, m.color);
-      add(0.03, 0.03, 0.03, 0, 0.07, 0, 0x888888);
-    } else {
-      add(m.w, m.h * 0.6, m.len, 0, 0, -m.len / 2, m.color);                 // body
-      add(m.w * 0.9, m.h * 0.8, 0.07, 0, -m.h * 0.55, -0.02, 0x1d1d1d);        // grip
-      add(m.w * 0.5, m.w * 0.5, m.len * 0.35, 0, 0.01, -m.len - m.len * 0.15, 0x111111); // barrel
-      if (id !== 'pistol') add(m.w * 0.8, m.h * 0.7, 0.06, 0, -m.h * 0.5, -m.len * 0.45, 0x1d1d1d); // magazine
-      if (id === 'sniper') add(0.04, 0.04, 0.25, 0, m.h * 0.4, -m.len * 0.4, 0x0a0a0a); // scope
-    }
+    for (const c of [...this.viewModel.children]) this.viewModel.remove(c); // geometry/materials are shared
+    this.viewModel.add(buildGunModel(id, { overlay: true }));
+    const hands = buildHands(this.sleeve || 0x4a5240);
+    const lz = LEFT_HAND_Z[id];
+    if (lz == null) hands.userData.leftHand.visible = false;
+    else hands.userData.leftHand.position.set(-0.01, -0.035, lz);
+    this.viewModel.add(hands);
   }
 
   _animate(dt, player) {
@@ -235,13 +230,13 @@ export class WeaponSystem {
     const moving = player.onGround ? Math.min(1, player.speed2d / MOVE.RUN_SPEED) : 0;
     this.bob += dt * (6 + 6 * moving);
     const bx = Math.sin(this.bob) * 0.012 * moving, by = Math.abs(Math.cos(this.bob)) * 0.012 * moving;
-    let y = -0.13 + by - this.drawTimer * 0.3;
+    let y = -0.135 + by - this.drawTimer * 0.3;
     if (this.reloadTimer > 0) {
       const w = this.stats;
       y -= Math.sin((1 - this.reloadTimer / w.reload) * Math.PI) * 0.1;
     }
-    const aimX = this.aiming ? 0.0 : 0.13;
-    this.viewModel.position.set(aimX + bx, this.aiming ? y + 0.05 : y, -0.3 + this.kick * 0.04);
+    const aimX = this.aiming ? 0.0 : 0.155;
+    this.viewModel.position.set(aimX + bx, this.aiming ? y + 0.045 : y, -0.42 + this.kick * 0.04);
     this.viewModel.rotation.set(this.kick * 0.12, 0, 0);
     this.viewModel.visible = !this.scoped;
   }

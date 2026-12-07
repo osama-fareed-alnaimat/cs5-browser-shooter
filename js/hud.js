@@ -4,7 +4,7 @@
 // center messages, scope overlay and the match summary.
 // All player-provided text is inserted with textContent (no XSS).
 // =====================================================================
-import { WEAPONS, ARMOR, BUY_ITEMS, TEAM_NAMES } from './config.js';
+import { WEAPONS, ARMOR, MEDKIT, BUY_ITEMS, TEAM_NAMES } from './config.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -26,10 +26,19 @@ function setText(id, v) {
 
 export const HUD = {
   // ------------------------------------------------------------ per-frame values
+  /** Health and armor bars (0-100). Health turns yellow at 50 and red, pulsing, at 25. */
   vitals(hp, armor) {
     setText('hp', String(hp));
     setText('armor', String(armor));
-    $('hp').parentElement.classList.toggle('low', hp <= 25);
+    const key = hp + '/' + armor;
+    if (cache.vitals === key) return;
+    cache.vitals = key;
+    const hpFill = $('hp-fill');
+    hpFill.style.width = Math.max(0, Math.min(100, hp)) + '%';
+    hpFill.classList.toggle('mid', hp <= 50 && hp > 25);
+    hpFill.classList.toggle('low', hp <= 25);
+    $('hp-row').classList.toggle('low', hp <= 25);
+    $('armor-fill').style.width = Math.max(0, Math.min(100, armor)) + '%';
   },
   money(v) { setText('money', '$' + v); },
   ammo(weaponId, a, reloading) {
@@ -39,7 +48,7 @@ export const HUD = {
     $('ammo').classList.toggle('low', !!a && a.mag <= Math.ceil(WEAPONS[weaponId].mag * 0.2));
   },
   slots(ws) {
-    const key = [1, 2, 3, 4].map(s => (ws.weaponIn(s) || '-') + (s === ws.slot ? '*' : '')).join('|') + ws.inv.grenades;
+    const key = [1, 2, 3, 4].map(s => (ws.weaponIn(s) || '-') + (s === ws.slot ? '*' : '')).join('|') + ws.inv.grenades + '/' + (ws.inv.medkits || 0);
     if (cache.slots === key) return;
     cache.slots = key;
     const box = $('slots');
@@ -50,6 +59,7 @@ export const HUD = {
       const label = `${s} ${WEAPONS[w].name}${w === 'grenade' ? ' x' + ws.inv.grenades : ''}`;
       box.appendChild(el('div', 'slot' + (s === ws.slot ? ' active' : ''), label));
     }
+    if (ws.inv.medkits > 0) box.appendChild(el('div', 'slot medkit', 'H Medkit x' + ws.inv.medkits));
   },
   timer(phase, seconds) {
     let txt = '';
@@ -187,8 +197,8 @@ export const HUD = {
     const list = $('buy-list');
     list.textContent = '';
     BUY_ITEMS.forEach((item, i) => {
-      const name = item === 'armor' ? ARMOR.name + ' (50% dmg reduction)' : WEAPONS[item].name;
-      const price = item === 'armor' ? ARMOR.price : WEAPONS[item].price;
+      const name = item === 'armor' ? ARMOR.name + ' (50% dmg reduction)' : item === 'medkit' ? MEDKIT.name + ' (+' + MEDKIT.heal + ' HP, press H)' : WEAPONS[item].name;
+      const price = item === 'armor' ? ARMOR.price : item === 'medkit' ? MEDKIT.price : WEAPONS[item].price;
       const b = el('button', 'buy-item' + (!free && money < price ? ' poor' : ''));
       b.appendChild(el('span', 'key', String(i + 1)));
       b.appendChild(el('span', 'nm', name));

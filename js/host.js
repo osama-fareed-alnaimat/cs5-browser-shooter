@@ -3,8 +3,8 @@
 // Owns HP, damage, hit detection (with lag compensation), kills, money,
 // inventories, rounds, timers, grenades, dropped weapons and snapshots.
 // =====================================================================
-import { CONFIG, ECONOMY, WEAPONS, ARMOR, MOVE, BUY_ITEMS } from './config.js';
-import { SPAWNS, ALL_SPAWNS, raycastMap, rayAABB, inSpawnZone, MAP_BOUNDS, bodyBlocked } from './map.js';
+import { CONFIG, ECONOMY, WEAPONS, ARMOR, MEDKIT, HEADSHOT_DAMAGE, MOVE, BUY_ITEMS } from './config.js';
+import { SPAWNS, ALL_SPAWNS, raycastMap, rayAABB, inSpawnZone, MAP_BOUNDS, bodyBlocked, MAPS, setMap } from './map.js';
 import { BotBrain, updateBot, botBuy, BOT_NAMES, BOT_TUNING } from './bots.js';
 
 const now = () => performance.now();
@@ -21,7 +21,7 @@ function shuffle(a) {
   return a;
 }
 function defaultInv() {
-  return { primary: null, secondary: 'pistol', grenades: 0, slot: 2, ammo: { pistol: { mag: WEAPONS.pistol.mag, reserve: WEAPONS.pistol.reserve } } };
+  return { primary: null, secondary: 'pistol', grenades: 0, medkits: 0, slot: 2, ammo: { pistol: { mag: WEAPONS.pistol.mag, reserve: WEAPONS.pistol.reserve } } };
 }
 
 /** Runs fn at hz using a Worker timer (not throttled in background tabs), with setInterval fallback. */
@@ -53,6 +53,7 @@ export class HostGame {
       mode: settings.mode === 'ffa' ? 'ffa' : 'teams',
       roundsToWin: clamp(Math.floor(+settings.roundsToWin) || CONFIG.DEFAULT_ROUNDS_TO_WIN, 1, 30),
       freeWeapons: !!settings.freeWeapons, // everything costs $0 and can be bought any time
+      map: MAPS[settings.map] ? settings.map : 'classic', // chosen map (host can change it in the lobby)
     };
     this.players = new Map();
     this.phase = 'lobby';
@@ -142,7 +143,7 @@ export class HostGame {
         const ct = this._teamList('CT').length, t = this._teamList('T').length;
         p.team = ct <= t ? 'CT' : 'T';
       } else p.team = 'FFA';
-      this.net.sendTo(id, { t: 'start', mode: this.settings.mode });
+      this.net.sendTo(id, { t: 'start', mode: this.settings.mode, map: this.settings.map });
       if (!this.teams && (this.phase === 'live' || this.phase === 'freeze')) this._spawn(p, this._ffaSpawn(), true);
       else this._sendInv(p, true);
     }
@@ -161,7 +162,7 @@ export class HostGame {
   }
 
   _publicSettings() {
-    return { mode: this.settings.mode, roundsToWin: this.settings.roundsToWin, hasPassword: !!this.settings.password, freeWeapons: this.settings.freeWeapons };
+    return { mode: this.settings.mode, roundsToWin: this.settings.roundsToWin, hasPassword: !!this.settings.password, freeWeapons: this.settings.freeWeapons, map: this.settings.map };
   }
 
   _broadcastLobby() {
@@ -203,6 +204,10 @@ export class HostGame {
           this.net.kick(m.id);
         }
         break;
+      case 'setmap':
+        // host picks the map in the lobby
+        if (id === this.hostId && this.phase === 'lobby' && !this.startTimer && MAPS[m.map]) { this.settings.map = m.map; this._broadcastLobby(); }
+        break;
       case 'skipcountdown':
         // host pressed Continue during the map preview: start right away
         if (id === this.hostId && this.startTimer && this.phase === 'lobby') {
@@ -234,6 +239,7 @@ export class HostGame {
         break;
       case 'buy': this._onBuy(p, m.item); break;
       case 'drop': this._onDrop(p); break;
+      case 'heal': this._onHeal(p); break;
       case 'nade': this._onNade(p, m); break;
     }
   }
@@ -261,7 +267,8 @@ export class HostGame {
   countdownStart() {
     if (this.startTimer || this.phase !== 'lobby') return;
     const ms = CONFIG.START_COUNTDOWN * 1000;
-    this.net.broadcast({ t: 'starting', ms });
+    setMap(this.settings.map); // load the chosen map now so the preview shows it
+    this.net.broadcast({ t: 'starting', ms, map: this.settings.map });
     this.startTimer = setTimeout(() => {
       this.startTimer = null;
       if (this.phase === 'lobby' && this.ticker) this._startMatch();
@@ -279,7 +286,8 @@ export class HostGame {
     this.round = 0;
     this.matchWinner = null;
     this.abortMatch = false;
-    this.net.broadcast({ t: 'start', mode: this.settings.mode });
+    setMap(this.settings.map);
+    this.net.broadcast({ t: 'start', mode: this.settings.mode, map: this.settings.map });
     this._broadcastLobby();
     if (this.teams) this._newRound();
     else {
@@ -527,7 +535,9 @@ export class HostGame {
         const f = w.falloff, k = clamp((best.dist - f.start) / (f.end - f.start), 0, 1);
         dmg *= 1 - k * (1 - f.min);
       }
-      if (best.head) dmg *= 4;
+      // knife kills with any hit; every other gun: headshots deal a flat HEADSHOT_DAMAGE
+      if (w.oneHitKill) dmg = 9999;
+      else if (best.head) dmg = HEADSHOT_DAMAGE;
       this._damage(best.q, dmg, p, wid, best.head, o);
     }
   }
@@ -577,6 +587,16 @@ export class HostGame {
     if (p.inv.primary === wid) p.inv.primary = null;
   }
 
+  /** H key: use a medkit (+50 HP, up to 100). */
+  _onHeal(p) {
+    if (!p.alive || !(p.inv.medkits > 0)) return;
+    if (p.hp >= MEDKIT.maxHp) { this.net.sendTo(p.id, { t: 'msg', text: 'You are already at full health.' }); return; }
+    p.inv.medkits--;
+    p.hp = Math.min(MEDKIT.maxHp, p.hp + MEDKIT.heal);
+    this._sendInv(p);
+    this.net.sendTo(p.id, { t: 'healed', hp: p.hp });
+  }
+
   _onDrop(p) {
     if (!p.alive || p.inv.slot !== 1 || !p.inv.primary) return;
     const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
@@ -591,9 +611,12 @@ export class HostGame {
     if (!BUY_ITEMS.includes(item)) return;
     const t = now();
     if (!this._canBuy(p, t)) { this.net.sendTo(p.id, { t: 'msg', text: 'You can\'t buy right now.' }); return; }
-    const price = this.settings.freeWeapons ? 0 : item === 'armor' ? ARMOR.price : WEAPONS[item].price;
+    const price = this.settings.freeWeapons ? 0 : item === 'armor' ? ARMOR.price : item === 'medkit' ? MEDKIT.price : WEAPONS[item].price;
     if (p.money < price) { this.net.sendTo(p.id, { t: 'msg', text: 'Not enough money.' }); return; }
-    if (item === 'armor') {
+    if (item === 'medkit') {
+      if ((p.inv.medkits || 0) >= MEDKIT.maxCarry) { this.net.sendTo(p.id, { t: 'msg', text: 'You cannot carry more medkits.' }); return; }
+      p.inv.medkits = (p.inv.medkits || 0) + 1;
+    } else if (item === 'armor') {
       if (p.armor >= ARMOR.amount) { this.net.sendTo(p.id, { t: 'msg', text: 'You already have full armor.' }); return; }
       p.armor = ARMOR.amount;
     } else if (item === 'grenade') {
@@ -607,7 +630,7 @@ export class HostGame {
       p.inv.slot = 1; p.reloadEnd = 0;
     }
     p.money -= price;
-    this._sendInv(p, item !== 'armor' && item !== 'grenade');
+    this._sendInv(p, item !== 'armor' && item !== 'grenade' && item !== 'medkit');
     this.net.sendTo(p.id, { t: 'bought', item });
   }
 

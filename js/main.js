@@ -7,10 +7,11 @@ import * as THREE from 'three';
 import { CONFIG, WEAPONS, MOVE, TEAM_COLORS, TEAM_NAMES, BUY_ITEMS, ARMOR } from './config.js';
 import { Network } from './network.js';
 import { HostGame } from './host.js';
-import { buildMap, raycastMap } from './map.js';
+import { buildMap, raycastMap, setMap, getMapId, mapLabels, MAPS, MAP_LIST, MAP_BOUNDS } from './map.js';
 import { Input, LocalPlayer } from './player.js';
 import { WeaponSystem } from './weapons.js';
 import { HUD } from './hud.js';
+import { buildSoldier, soldierLook, buildGunModel } from './models.js';
 import { Sound, Music } from './audio.js';
 
 const $ = id => document.getElementById(id);
@@ -76,6 +77,10 @@ function initMenu() {
   $('btn-create').onclick = () => { if (getName()) { menuError(''); show('create'); } };
   $('btn-join').onclick = () => { if (getName()) { menuError(''); show('join'); $('join-code').focus(); } };
   for (const b of document.querySelectorAll('.btn-back')) b.onclick = () => show('menu');
+  for (const sel of ['map', 'practice-map', 'lobby-map']) {
+    for (const m of MAP_LIST) { const o = document.createElement('option'); o.value = m.id; o.textContent = m.name + ' — ' + m.description; $(sel).appendChild(o); }
+  }
+  $('lobby-map').onchange = () => S.net && S.net.send({ t: 'setmap', map: $('lobby-map').value });
   $('btn-practice').onclick = () => { if (getName()) { menuError(''); show('practice'); } };
   $('btn-practice-go').onclick = startPractice;
   $('btn-music').onclick = () => { Music.toggleMute(); updateMusicButton(); };
@@ -158,6 +163,7 @@ async function createRoom() {
       mode: $('mode').value,
       roundsToWin: $('rounds').value,
       freeWeapons: $('free-weapons').checked,
+      map: $('map').value,
     });
     S.net.host.onJoined(S.net.selfId); // host's own welcome + lobby
   } catch (e) {
@@ -173,7 +179,7 @@ function startPractice() {
   S.net.createOffline();
   S.code = S.net.code;
   const mode = $('practice-mode').value;
-  const host = new HostGame(S.net, name, { password: '', mode, roundsToWin: $('practice-rounds').value, freeWeapons: $('practice-free').checked });
+  const host = new HostGame(S.net, name, { password: '', mode, roundsToWin: $('practice-rounds').value, freeWeapons: $('practice-free').checked, map: $('practice-map').value });
   S.net.host = host;
   const count = Math.max(1, Math.min(CONFIG.MAX_PLAYERS - 1, +$('practice-bots').value || 3));
   for (let i = 0; i < count; i++) host.addBot($('practice-diff').value);
@@ -218,6 +224,11 @@ function renderLobby() {
   $('lobby-code').textContent = S.code;
   $('lobby-mode').textContent = (L.settings.mode === 'ffa' ? 'Free-for-all deathmatch (first to ' + CONFIG.FFA_KILL_LIMIT + ' kills)' : 'Team rounds · first to ' + L.settings.roundsToWin) + (L.settings.hasPassword ? ' · 🔒 password' : '') + (L.settings.freeWeapons ? ' · free weapons' : '');
   $('lobby-count').textContent = `${L.players.length}/${CONFIG.MAX_PLAYERS}`;
+  const mapName = (MAPS[L.settings.map] || MAPS.classic).name;
+  $('lobby-map-name').textContent = mapName;
+  $('lobby-map').value = L.settings.map || 'classic';
+  $('lobby-map').classList.toggle('hidden', !isHost || L.phase !== 'lobby');
+  $('lobby-map-name').classList.toggle('hidden', isHost && L.phase === 'lobby');
   $('team-buttons').classList.toggle('hidden', L.settings.mode === 'ffa');
   const list = $('lobby-players');
   list.textContent = '';
@@ -289,7 +300,8 @@ function initGraphics() {
   camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 300);
   camera.rotation.order = 'YXZ';
   scene.add(camera);
-  buildMap(scene);
+  S.mapGroup = buildMap(scene);
+  S.builtMap = getMapId();
 
   local = new LocalPlayer();
   weapons = new WeaponSystem(camera, {
@@ -309,6 +321,22 @@ function initGraphics() {
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', e => { if (e.code === 'Tab') { e.preventDefault(); HUD.scoreboard(false); } });
   requestAnimationFrame(frame);
+}
+
+/** Loads a map for collision/spawns and rebuilds its 3D scene if it changed. */
+function applyMap(id) {
+  setMap(id);
+  if (!renderer || S.builtMap === getMapId()) return;
+  scene.remove(S.mapGroup);
+  S.mapGroup.traverse(o => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material && o.material.map) o.material.map.dispose();
+    if (o.material) o.material.dispose();
+    if (o.dispose && o.isLight) o.dispose();
+  });
+  S.mapGroup = buildMap(scene);
+  S.builtMap = getMapId();
+  if (previewLabels) { scene.remove(previewLabels); previewLabels = null; } // labels are per map
 }
 
 function onLockChange() {
@@ -352,11 +380,6 @@ function exitGame() {
 }
 
 // ------------------------------------------------------------------ remote players
-const bodyGeo = { legs: new THREE.BoxGeometry(0.5, 0.85, 0.3), torso: new THREE.BoxGeometry(0.62, 0.68, 0.36), head: new THREE.BoxGeometry(0.3, 0.3, 0.3), gun: new THREE.BoxGeometry(0.07, 0.09, 0.6) };
-const skinMat = new THREE.MeshLambertMaterial({ color: 0xe0b48a });
-const darkMat = new THREE.MeshLambertMaterial({ color: 0x222222 });
-const ffaPalette = [0x2fbf71, 0xbf2f8a, 0x8a6cff, 0xff5c5c, 0x20b6c4];
-
 function makeNameTag(text) {
   const c = document.createElement('canvas');
   c.width = 256; c.height = 64;
@@ -378,19 +401,9 @@ function makeNameTag(text) {
 function getRemote(id) {
   let r = S.remotes.get(id);
   if (r) return r;
-  const group = new THREE.Group();
-  const body = new THREE.Group(); // scaled for crouching
-  const teamMat = new THREE.MeshLambertMaterial({ color: 0x888888 });
-  const legMat = new THREE.MeshLambertMaterial({ color: 0x444444 });
-  const legs = new THREE.Mesh(bodyGeo.legs, legMat); legs.position.y = 0.425;
-  const torso = new THREE.Mesh(bodyGeo.torso, teamMat); torso.position.y = 1.19;
-  const head = new THREE.Mesh(bodyGeo.head, skinMat); head.position.y = 1.65;
-  const helmet = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.1, 0.32), teamMat); helmet.position.y = 1.78;
-  const gun = new THREE.Mesh(bodyGeo.gun, darkMat); gun.position.set(0.22, 1.25, -0.35);
-  for (const m of [legs, torso, head, helmet, gun]) { m.castShadow = true; body.add(m); }
-  group.add(body);
-  scene.add(group);
-  r = { id, group, body, head, gun, teamMat, buf: [], tag: null, tagName: '', team: '', step: 0, lastPos: null, visible: false, alive: false, cur: null };
+  const soldier = buildSoldier(soldierLook('', id));
+  scene.add(soldier.group);
+  r = { id, soldier, group: soldier.group, buf: [], tag: null, tagName: '', team: null, step: 0, walk: 0, lastPos: null, cur: null };
   S.remotes.set(id, r);
   return r;
 }
@@ -399,15 +412,9 @@ function removeRemote(id) {
   const r = S.remotes.get(id);
   if (!r) return;
   scene.remove(r.group);
-  r.teamMat.dispose();
+  r.soldier.dispose();
   if (r.tag) { r.tag.material.map.dispose(); r.tag.material.dispose(); }
   S.remotes.delete(id);
-}
-
-function teamColor(team, id) {
-  if (team === 'CT' || team === 'T') return TEAM_COLORS[team];
-  let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return ffaPalette[h % ffaPalette.length];
 }
 
 function lerpAngle(a, b, k) {
@@ -444,10 +451,20 @@ function updateRemotes(dt, rt, myTeam, hideId) {
     if (!s) continue;
     r.group.position.set(s.x, s.y, s.z);
     r.group.rotation.y = s.yaw;
-    r.body.scale.y = s.c ? MOVE.CROUCH_HEIGHT / MOVE.STAND_HEIGHT : 1;
-    r.head.rotation.x = s.pitch * 0.5;
-    r.gun.rotation.x = s.pitch;
-    r.gun.visible = s.w !== 'knife' && s.w !== 'grenade';
+    const sd = r.soldier;
+    sd.body.scale.y = s.c ? MOVE.CROUCH_HEIGHT / MOVE.STAND_HEIGHT : 1;
+    sd.head.rotation.x = s.pitch * 0.5;
+    sd.setWeapon(s.w);
+    sd.gunSocket.rotation.x = s.pitch;
+    sd.armR.rotation.x = -1.15 + s.pitch * 0.8;
+    sd.armL.rotation.x = -1.15 + s.pitch * 0.8;
+    // walk cycle: legs swing with the distance moved
+    const speed = r.lastPos ? Math.hypot(s.x - r.lastPos.x, s.z - r.lastPos.z) / Math.max(dt, 0.001) : 0;
+    const moving = Math.min(1, speed / MOVE.RUN_SPEED);
+    r.walk += dt * (4 + 7 * moving);
+    const swing = Math.sin(r.walk) * 0.55 * moving;
+    sd.legL.rotation.x += (swing - sd.legL.rotation.x) * Math.min(1, dt * 12);
+    sd.legR.rotation.x += (-swing - sd.legR.rotation.x) * Math.min(1, dt * 12);
     if (r.tag) r.tag.visible = S.mode === 'teams' && r.team === myTeam && vis;
     // remote footsteps
     if (vis && r.lastPos) {
@@ -479,6 +496,7 @@ function onSnap(s) {
   for (const p of s.pl) {
     if (p.id === S.myId) {
       S.me = p;
+      weapons.setSleeve(soldierLook(p.tm, p.id).uniform); // first-person arms wear your team uniform
       // the host decides life/death; ignore stale snapshots from before our latest spawn
       if (p.sp === local.sp) {
         if (S.alive && !p.a) onDeath(null);
@@ -490,7 +508,7 @@ function onSnap(s) {
     const r = getRemote(p.id);
     r.buf.push({ t: s.time, x: p.p[0], y: p.p[1], z: p.p[2], yaw: p.y, pitch: p.pi, c: p.c, a: p.a, w: p.w });
     if (r.buf.length > 60) r.buf.splice(0, r.buf.length - 60); // bounded even while the tab is hidden
-    if (r.team !== p.tm) { r.team = p.tm; r.teamMat.color.setHex(teamColor(p.tm, p.id)); }
+    if (r.team !== p.tm) { r.team = p.tm; r.soldier.setColors(soldierLook(p.tm, p.id)); }
     if (r.tagName !== p.n) {
       if (r.tag) { r.group.remove(r.tag); r.tag.material.map.dispose(); r.tag.material.dispose(); }
       r.tag = makeNameTag(p.n); r.tagName = p.n; r.group.add(r.tag);
@@ -502,10 +520,9 @@ function onSnap(s) {
 }
 
 function makeDropMesh(d) {
-  const m = WEAPONS[d.w].model;
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(m.len, m.h * 0.6, m.w * 2), new THREE.MeshLambertMaterial({ color: m.color, emissive: 0x332200 }));
-  mesh.castShadow = true;
-  return mesh;
+  const g = buildGunModel(d.w, { shadows: true });
+  g.rotation.z = Math.PI / 2; // lying on its side
+  return g;
 }
 function makeNadeMesh() {
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshLambertMaterial({ color: WEAPONS.grenade.model.color }));
@@ -520,7 +537,11 @@ function syncEntities(map, list, factory) {
     if (!m) { m = factory(e); map.set(e.id, m); scene.add(m); }
     m.position.set(e.p[0], e.p[1] + (map === S.drops ? 0.15 : 0), e.p[2]);
   }
-  for (const [id, m] of map) if (!seen.has(id)) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); map.delete(id); }
+  for (const [id, m] of map) if (!seen.has(id)) {
+    scene.remove(m);
+    if (m.geometry) { m.geometry.dispose(); m.material.dispose(); } // grenades; gun models share cached geometry
+    map.delete(id);
+  }
 }
 
 // ------------------------------------------------------------------ effects
@@ -600,6 +621,8 @@ function onMessage(m) {
       break;
     case 'start':
       if (S.preview) Sound.stopJoinSound(); // preview was skipped: fade out the start sound
+      initGraphics();
+      applyMap(m.map);
       enterGame(m.mode);
       break;
     case 'spawn':
@@ -645,6 +668,8 @@ function onMessage(m) {
     case 'starting':
       // host pressed Start: play the start sound and count down before the match
       Sound.joinRoom();
+      initGraphics();
+      applyMap(m.map);
       showStartCountdown(m.ms);
       break;
     case 'kill':
@@ -672,6 +697,10 @@ function onMessage(m) {
     case 'msg':
       HUD.sub(m.text, 2000);
       if (m.sound === 'pickup') Sound.pickup();
+      break;
+    case 'healed':
+      Sound.heal();
+      HUD.sub('+50 HP', 1200);
       break;
     case 'bought':
       Sound.buy();
@@ -731,13 +760,7 @@ function startMapPreview(ms) {
   S.preview = { start: performance.now(), end: performance.now() + ms };
   if (!previewLabels) {
     previewLabels = new THREE.Group();
-    previewLabels.add(
-      makeMapLabel('CT SPAWN', '#7fa6ff', 26.5, 5, 0),
-      makeMapLabel('T SPAWN', '#ffc069', -26.5, 5, 0),
-      makeMapLabel('MIDDLE', '#ffffff', 0, 5, 0),
-      makeMapLabel('NORTH LANE', '#dddddd', 0, 5, 14),
-      makeMapLabel('SOUTH LANE', '#dddddd', 0, 5, -14),
-    );
+    for (const [text, color, x, z] of mapLabels()) previewLabels.add(makeMapLabel(text, color, x, 5, z));
     scene.add(previewLabels);
   }
   previewLabels.visible = true;
@@ -770,7 +793,8 @@ function updateMapPreview(now) {
   const p = S.preview;
   const k = Math.min(1, (now - p.start) / Math.max(1, p.end - p.start)); // 0 → 1
   const angle = -Math.PI / 2 + k * Math.PI * 2 * 0.9;                     // almost a full lap
-  const radius = 40 - 14 * k, height = 30 - 14 * k;
+  const size = Math.max(MAP_BOUNDS.maxX - MAP_BOUNDS.minX, MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ) / 64; // 1 = classic size
+  const radius = (40 - 14 * k) * size, height = (30 - 14 * k) * size;
   camera.fov = 60;
   camera.updateProjectionMatrix();
   camera.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius * 0.75);
@@ -833,7 +857,8 @@ function onKeyDown(e) {
     case 'Escape': if (S.buyOpen) closeBuy(); break;
     case 'KeyR': if (S.alive) weapons.reload(); break;
     case 'KeyG': if (S.alive && weapons.slot === 1 && S.net) S.net.send({ t: 'drop' }); break;
-    case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5': {
+    case 'KeyH': if (S.alive && S.net) S.net.send({ t: 'heal' }); break;
+    case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5': case 'Digit6': {
       const n = +e.code.slice(5);
       if (S.buyOpen) buy(BUY_ITEMS[n - 1]);
       else if (S.alive && n <= 4) weapons.switchTo(n);

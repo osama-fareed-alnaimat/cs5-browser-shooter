@@ -300,6 +300,7 @@ export const Sound = {
   hurt() { tone(220, 0.16, 'sawtooth', 0.15, 90); noise(0.1, 600, 'lowpass', 0.3); },
   kill() { tone(700, 0.08, 'triangle', 0.2); tone(1050, 0.12, 'triangle', 0.2, 0, 0.08); },
   buy() { tone(1200, 0.05, 'sine', 0.15); tone(1600, 0.07, 'sine', 0.15, 0, 0.06); },
+  heal() { tone(520, 0.12, 'sine', 0.16); tone(780, 0.16, 'sine', 0.16, 0, 0.1); tone(1040, 0.22, 'sine', 0.14, 0, 0.2); },
   pickup() { tone(600, 0.05, 'square', 0.1); tone(900, 0.06, 'square', 0.1, 0, 0.05); },
   countdown() { tone(660, 0.12, 'square', 0.12); },
   /** Your recording (sounds/start.m4a): played when you enter a room and before a match starts. */
