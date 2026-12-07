@@ -11,10 +11,20 @@
 export const ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
-  // Example TURN entry (uncomment and fill in your own credentials):
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  // Static TURN entries also work here (fill in your own credentials):
   // { urls: 'turn:global.relay.metered.ca:80', username: 'YOUR_USER', credential: 'YOUR_PASS' },
   // { urls: 'turn:global.relay.metered.ca:443?transport=tcp', username: 'YOUR_USER', credential: 'YOUR_PASS' },
 ];
+
+/**
+ * EASIEST TURN SETUP: paste a TURN credentials link here and every player
+ * automatically gets relay servers (fixes "Connection failed" on mobile data,
+ * school/work Wi-Fi and strict routers). Example with Metered (free tier):
+ *   'https://YOUR-APP.metered.live/api/v1/turn/credentials?apiKey=YOUR_API_KEY'
+ * The link must return a JSON array of ICE servers. Leave '' to use STUN only.
+ */
+export const TURN_CREDENTIALS_URL = '';
 
 export const CONFIG = {
   ROOM_PREFIX: 'cs5-',                         // PeerJS id of a host = prefix + room code
@@ -26,7 +36,7 @@ export const CONFIG = {
   INTERP_DELAY: 100,      // ms remote players are rendered in the past
   MAX_LAG_COMP: 200,      // ms max rewind for hit detection
   PING_INTERVAL: 2000,    // ms
-  CONNECT_TIMEOUT: 15000, // ms before "connection failed"
+  CONNECT_TIMEOUT: 20000, // ms before "connection failed"
   HOST_TIMEOUT: 10000,    // ms without snapshots before client assumes host is gone
   // PeerJS options. Uses the free PeerJS cloud signaling server by default.
   // To use your own PeerServer add: host, port, path, secure.

@@ -304,6 +304,7 @@ export const Sound = {
   countdown() { tone(660, 0.12, 'square', 0.12); },
   /** Your recording (sounds/start.m4a): played when you enter a room and before a match starts. */
   joinRoom() {
+    if (musicMuted) return; // pre-game sound is off
     playFullSample('start', 0.95, START_SOUND_SECONDS).then(ok => { if (!ok) this.roundStart(); });
   },
   /** Fades the start sound out (when the match begins or you leave). */
@@ -323,7 +324,9 @@ export const Sound = {
 const MUSIC_URL = 'sounds/menu.m4a';
 const MUSIC_VOLUME = 0.45;
 let musicEl = null, musicWanted = false, fadeTimer = 0;
-let musicMuted = (() => { try { return localStorage.getItem('cs5-music-muted') === '1'; } catch { return false; } })();
+// Pre-game sound (home music, room-join sound, countdown sound) is OFF by default;
+// the home-page button turns it on and the choice is remembered.
+let musicMuted = (() => { try { return localStorage.getItem('cs5-pregame-sound') !== 'on'; } catch { return true; } })();
 
 function fadeTo(target, ms, done) {
   clearInterval(fadeTimer);
@@ -369,7 +372,7 @@ export const Music = {
   get muted() { return musicMuted; },
   toggleMute() {
     musicMuted = !musicMuted;
-    try { localStorage.setItem('cs5-music-muted', musicMuted ? '1' : '0'); } catch { /* ignored */ }
+    try { localStorage.setItem('cs5-pregame-sound', musicMuted ? 'off' : 'on'); } catch { /* ignored */ }
     if (musicMuted) { if (musicEl) { clearInterval(fadeTimer); musicEl.pause(); } }
     else if (musicWanted) this.play();
     return musicMuted;

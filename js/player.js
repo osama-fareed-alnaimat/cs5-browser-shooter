@@ -35,11 +35,35 @@ export const Input = {
       if (!this.locked) this.mouse = [false, false, false];
     });
   },
+  /**
+   * Starts playing: fullscreen + keyboard lock + pointer lock.
+   * Keyboard lock (Chrome/Edge, fullscreen only) lets the game receive
+   * shortcuts like Ctrl+W, so crouch-walking no longer closes the tab.
+   */
   lock() {
-    if (this.locked || !this.target) return;
+    if (!this.target) return;
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) {
+      el.requestFullscreen({ navigationUI: 'hide' }).then(() => this._keyboardLock()).catch(() => {});
+    } else this._keyboardLock();
+    if (this.locked) return;
     try { const r = this.target.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* ignored */ }
   },
-  unlock() { if (document.pointerLockElement) document.exitPointerLock(); },
+  _keyboardLock() {
+    try {
+      const kb = navigator.keyboard;
+      if (kb && kb.lock) {
+        kb.lock(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyT', 'KeyN', 'KeyF', 'KeyC', 'KeyB', 'KeyG',
+          'Tab', 'Space', 'ControlLeft', 'ControlRight', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5']).catch(() => {});
+      }
+    } catch { /* not supported */ }
+  },
+  /** Stops playing: releases the mouse, keyboard lock and fullscreen. */
+  unlock() {
+    if (document.pointerLockElement) document.exitPointerLock();
+    try { navigator.keyboard && navigator.keyboard.unlock && navigator.keyboard.unlock(); } catch { /* ignored */ }
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  },
   down(code) { return this.enabled && this.keys.has(code); },
   clear() { this.keys.clear(); },
 };

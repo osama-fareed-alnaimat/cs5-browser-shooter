@@ -29,7 +29,7 @@ A small multiplayer 3D first-person shooter inspired by Counter-Strike. It runs 
 | Mouse | Look |
 | Space | Jump |
 | Shift | Walk (quiet, more accurate) |
-| Ctrl or C | Crouch (use **C** if Ctrl+W closes your tab) |
+| C (or Ctrl) | Crouch. The game goes fullscreen with keyboard lock when you play, so Ctrl+W crouch-walks instead of closing the tab (Chrome/Edge); other browsers ask before leaving a match |
 | Left click | Shoot / throw grenade |
 | Right click | Aim (sniper: scope) |
 | R | Reload |
@@ -112,7 +112,13 @@ WebRTC first tries a direct connection, using Google's STUN servers to discover 
 1. Get TURN credentials:
    - **Free tier:** sign up at https://www.metered.ca/tools/openrelay/ (Open Relay, about 20 GB/month free) or https://www.expressturn.com.
    - **Paid / self-hosted:** Twilio Network Traversal, Cloudflare Calls TURN, Xirsys, or your own [coturn](https://github.com/coturn/coturn) server on a cheap VPS.
-2. Open `js/config.js` and add entries to `ICE_SERVERS`:
+2. **Easiest (Metered):** in your Metered dashboard, create a TURN app and copy its credentials link, which looks like `https://YOUR-APP.metered.live/api/v1/turn/credentials?apiKey=YOUR_API_KEY`. Paste it into `js/config.js`:
+   ```js
+   export const TURN_CREDENTIALS_URL = 'https://YOUR-APP.metered.live/api/v1/turn/credentials?apiKey=YOUR_API_KEY';
+   ```
+   The game fetches the relay servers from that link when a player creates or joins a room.
+
+   **Or**, with static credentials from any provider, add entries to `ICE_SERVERS` in `js/config.js`:
    ```js
    export const ICE_SERVERS = [
      { urls: 'stun:stun.l.google.com:19302' },

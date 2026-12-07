@@ -55,7 +55,7 @@ function show(name) {
   $('btn-music').classList.toggle('hidden', name !== 'menu');
   if (name === 'menu') Music.play(); else Music.stop();
 }
-function updateMusicButton() { $('btn-music').textContent = Music.muted ? '🔇 Music off' : '🔊 Music'; }
+function updateMusicButton() { $('btn-music').textContent = Music.muted ? '🔇 Sound off' : '🔊 Sound on'; }
 function menuError(msg) {
   $('menu-error').textContent = msg || '';
   $('menu-error').classList.toggle('hidden', !msg);
@@ -118,7 +118,10 @@ function initMenu() {
   $('btn-resume').onclick = () => { $('pause').classList.add('hidden'); Input.lock(); };
   $('btn-quit').onclick = () => leave('');
   document.addEventListener('click', () => Sound.unlock(), { once: true });
-  window.addEventListener('beforeunload', () => { if (S.net) S.net.destroy(); });
+  // If the tab is about to close during a match (e.g. Ctrl+W outside fullscreen), ask first.
+  window.addEventListener('beforeunload', e => { if (S.inGame) { e.preventDefault(); e.returnValue = ''; } });
+  // Leave the room cleanly only when the page really goes away.
+  window.addEventListener('pagehide', () => { if (S.net) S.net.destroy(); });
 }
 
 function inviteLink() {

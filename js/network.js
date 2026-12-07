@@ -15,7 +15,40 @@
 //                 snap, round, roundgo, roundend, matchend, tolobby, kill,
 //                 hurt, hitc, fx, msg, ping, kicked, bought
 // =====================================================================
-import { CONFIG } from './config.js';
+import { CONFIG, ICE_SERVERS, TURN_CREDENTIALS_URL } from './config.js';
+
+/**
+ * ICE servers for this session: the STUN/TURN list from config.js plus, if
+ * TURN_CREDENTIALS_URL is set, TURN relay servers fetched from that link.
+ * Loaded once and cached. hasTurn tells error messages whether a relay exists.
+ */
+let iceCache = null;
+async function iceSetup() {
+  if (iceCache) return iceCache;
+  let servers = [...ICE_SERVERS];
+  if (TURN_CREDENTIALS_URL) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      const res = await fetch(TURN_CREDENTIALS_URL, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const extra = await res.json();
+      if (Array.isArray(extra)) servers = servers.concat(extra);
+      else console.warn('TURN_CREDENTIALS_URL did not return a list of ICE servers');
+    } catch (e) {
+      console.warn('Could not load TURN servers from TURN_CREDENTIALS_URL:', e);
+    }
+  }
+  const hasTurn = servers.some(s => [].concat(s.urls || s.url || []).some(u => /^turns?:/i.test(u)));
+  iceCache = { servers, hasTurn };
+  return iceCache;
+}
+
+async function peerOptions() {
+  const { servers } = await iceSetup();
+  return { ...CONFIG.PEER, config: { ...(CONFIG.PEER.config || {}), iceServers: servers } };
+}
 
 export function describePeerError(err) {
   switch (err && err.type) {
@@ -69,13 +102,14 @@ export class Network {
 
   // ------------------------------------------------------------- host
   /** Creates the room. Resolves with the room code. */
-  createRoom() {
+  async createRoom() {
     this._checkPeerJS();
+    const opts = await peerOptions(); // includes TURN relays when configured
     return new Promise((resolve, reject) => {
       let attempts = 0;
       const tryCreate = () => {
         const code = Network.randomCode();
-        const peer = new window.Peer(CONFIG.ROOM_PREFIX + code, CONFIG.PEER);
+        const peer = new window.Peer(CONFIG.ROOM_PREFIX + code, opts);
         let opened = false;
         const timer = setTimeout(() => {
           if (!opened) { peer.destroy(); reject(new Error('Timed out contacting the signaling server. Check your connection.')); }
@@ -169,11 +203,18 @@ export class Network {
 
   // ------------------------------------------------------------- client
   /** Joins a room. Resolves with the host's "welcome" message. */
-  joinRoom(code, name, password) {
+  async joinRoom(code, name, password) {
     this._checkPeerJS();
+    const opts = await peerOptions();
+    const { hasTurn } = await iceSetup();
+    // explain the failure depending on whether a TURN relay was available
+    const unreachable = hasTurn
+      ? 'Connection failed even through the TURN relay. Check the TURN credentials in js/config.js, or that the host is still in the room.'
+      : 'Connection failed: your network and the host\'s network can\'t connect directly (common on mobile data, school/work Wi-Fi or strict routers). ' +
+        'Try both players on the same Wi-Fi or a phone hotspot — or the game owner can add a free TURN relay in js/config.js (see README).';
     return new Promise((resolve, reject) => {
       const hostId = CONFIG.ROOM_PREFIX + code.toUpperCase();
-      const peer = new window.Peer(CONFIG.PEER);
+      const peer = new window.Peer(opts);
       this.peer = peer; this.isHost = false;
       let settled = false;
       const fail = msg => {
@@ -182,13 +223,23 @@ export class Network {
         this.destroy();
         reject(new Error(msg));
       };
-      const timer = setTimeout(() => fail('Connection failed: the host could not be reached directly. Try another network (e.g. mobile hotspot), or add a TURN server in js/config.js.'), CONFIG.CONNECT_TIMEOUT);
+      const timer = setTimeout(() => fail(unreachable), CONFIG.CONNECT_TIMEOUT);
+      // fail fast when WebRTC itself gives up instead of waiting for the timeout
+      const watchIce = conn => {
+        const pc = conn && conn.peerConnection;
+        if (!pc) return;
+        pc.addEventListener('iceconnectionstatechange', () => {
+          if (pc.iceConnectionState === 'failed') fail(unreachable);
+        });
+      };
 
       peer.on('error', err => { if (!settled) fail(describePeerError(err)); else console.warn('[client] peer error', err.type); });
       peer.on('open', id => {
         this.selfId = id;
         const rel = peer.connect(hostId, { label: 'rel', reliable: true, serialization: 'json', metadata: { name, password } });
         this.hostConn = rel;
+        watchIce(rel);
+        setTimeout(() => watchIce(rel), 0); // peerConnection may be created a tick later
         rel.on('open', () => {
           const unrel = peer.connect(hostId, { label: 'unrel', reliable: false, serialization: 'json' });
           this.hostUnrel = unrel;
