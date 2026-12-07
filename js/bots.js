@@ -13,9 +13,10 @@ export const BOT_NAMES = ['Bot Alpha', 'Bot Bravo', 'Bot Charlie', 'Bot Delta', 
 
 export const DIFFICULTY = {
   //        reaction(s) aim error(m) turn(rad/s) head chance  pause after shots  move speed
-  easy:   { reaction: 0.8,  aimError: 0.55, turnSpeed: 4,  headChance: 0.05, burstPause: 0.4,  speed: 0.75 },
-  normal: { reaction: 0.45, aimError: 0.3,  turnSpeed: 7,  headChance: 0.2,  burstPause: 0.18, speed: 0.9 },
-  hard:   { reaction: 0.22, aimError: 0.14, turnSpeed: 12, headChance: 0.4,  burstPause: 0.06, speed: 1.0 },
+  // Tuned to be beatable: bots miss often, react slowly and rarely go for the head.
+  easy:   { reaction: 1.2,  aimError: 1.1,  turnSpeed: 3,  headChance: 0.02, burstPause: 0.7,  speed: 0.75 },
+  normal: { reaction: 0.8,  aimError: 0.75, turnSpeed: 5,  headChance: 0.06, burstPause: 0.45, speed: 0.9 },
+  hard:   { reaction: 0.5,  aimError: 0.45, turnSpeed: 8,  headChance: 0.15, burstPause: 0.25, speed: 1.0 },
 };
 
 // ------------------------------------------------------------------ navigation grid
@@ -163,7 +164,7 @@ export function updateBot(game, p, dt, t) {
     if (t >= b.offAt) {
       // new aim error every ~0.4 s; error shrinks the longer the bot tracks
       const tracked = Math.min(1, (t - b.seenAt) / 2000);
-      const e = D.aimError * (1 - 0.5 * tracked);
+      const e = D.aimError * (1 - 0.25 * tracked); // aim improves only a little while tracking
       b.aimOff = [(Math.random() - 0.5) * 2 * e, (Math.random() - 0.5) * 2 * e * 0.7, (Math.random() - 0.5) * 2 * e];
       b.offAt = t + 400;
     }
