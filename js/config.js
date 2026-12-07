@@ -107,7 +107,7 @@ export const WEAPONS = {
     model: { len: 0.6, w: 0.06, h: 0.14, color: 0x6b4a2b },
   },
   sniper: {
-    name: 'Sniper', slot: 1, price: 4750, damage: 100, mag: 10, reserve: 30, fireInterval: 1.3, auto: false,
+    name: 'Sniper', slot: 1, price: 4750, damage: 50, mag: 10, reserve: 30, fireInterval: 1.3, auto: false,
     reload: 3.0, range: 400, spread: 0.0005, unscopedSpread: 0.09, moveSpread: 0.12, recoil: 0.05, bloom: 0,
     scope: true, moveMult: 0.85,
     model: { len: 0.8, w: 0.06, h: 0.12, color: 0x2f4a2f },
